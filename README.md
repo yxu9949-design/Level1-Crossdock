@@ -5,7 +5,7 @@ Unity HDRP 原工程与发行入口。第三方素材仍受原许可约束，来
 ## Windows 64 位
 
 - **已经安装旧版**：[只下载小更新器](https://github.com/yxu9949-design/Level1-Crossdock/releases/latest/download/Crossdock-Updater.zip)，把里面的 **更新游戏.exe** 解压到与 Windows-HDRP、实体模型 两个文件夹同级的位置。退出游戏，双击更新器，按回车确认。
-- **第一次玩**：[下载完整游戏 ZIP](https://github.com/yxu9949-design/Level1-Crossdock/releases/latest/download/Crossdock-Win64.zip)。完整解压，打开 **Windows-HDRP/Level0.exe**。不用安装 Unity。不要用 GitHub 的 Source code 或 Download ZIP。
+- **第一次玩**：[下载双人版游戏 ZIP](https://github.com/yxu9949-design/Level1-Crossdock/releases/download/v0.2.0-lan.1/Crossdock-lan-Win64.zip)。完整解压，打开 **Windows-HDRP/Level0.exe**。不用安装 Unity。首次下载若需增量更新，请再解压上方的小更新器一次。不要用 GitHub 的 Source code 或 Download ZIP。
 - **以后更新**：双击根目录的 **更新游戏.exe**。它会获取签名清单 update.dat，按需下载缺少的分块。不需要手动打开 .dat，单人游戏仍可离线玩。
 
 [更新与回滚说明](Work/Updater/使用说明.txt) · [维护者发布步骤](Work/Updater/发布说明.md) · [保留旧单人版](https://github.com/yxu9949-design/Level1-Crossdock/releases/download/v0.1.0-single/Crossdock-single-Win64.zip)
