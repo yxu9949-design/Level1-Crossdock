@@ -10,9 +10,9 @@ using UnityEngine;
 // No scene objects retained: each loaded scene pumps this one bounded connection.
 internal static class LanPair {
     public const int Port=27761;
-    const int Protocol=0x43440701;
+    const int Protocol=0x43440702;
     const byte Hello=1,Welcome=2,Ready=3,Role=4,Ping=5;
-    public const byte Pose=10,World=11,Request=12,Receipt=13;
+    public const byte Pose=10,World=11,Request=12,Receipt=13,Tin=14;
     public static bool Active{get;private set;}
     public static bool Host{get;private set;}
     public static bool Busy=>listener!=null||peer!=null;
@@ -123,16 +123,18 @@ internal static class LanPair {
     static void Dispatch(BinaryReader input,HdrpWalk player){
         byte kind=input.ReadByte();
         if(!Active){
-            if(Host&&kind==Hello&&input.ReadInt32()==Protocol&&input.ReadInt32()==pin){
+            if(!((Host&&kind==Hello)||(!Host&&kind==Welcome)))throw new InvalidDataException();
+            if(input.ReadInt32()!=Protocol)throw new NotSupportedException();
+            if(Host&&input.ReadInt32()==pin){
                 listener.Close();listener=null;Begin(Welcome).Write(Protocol);Commit();Active=true;
-            }else if(!Host&&kind==Welcome&&input.ReadInt32()==Protocol)Active=true;
+            }else if(!Host)Active=true;
             else throw new InvalidDataException();
             Notice="连接成功";Invite="";lastPing=Now;
         }else if(kind==Ready&&!Other){Other=true;Choose();}
         else if(kind==Role&&!Host&&authority==0){
             authority=input.ReadByte();if(authority!=1&&authority!=2)throw new InvalidDataException();
         }else if(kind!=Ping){
-            if(!Linked||!player||kind<Pose||kind>Receipt)throw new InvalidDataException();
+            if(!Linked||!player||kind<Pose||kind>Tin)throw new InvalidDataException();
             player.PairReceive(kind,input);
         }
         if(input.BaseStream.Position!=input.BaseStream.Length)throw new InvalidDataException();
@@ -173,6 +175,11 @@ internal static class LanPair {
             }
             if(start>0){received-=start;Buffer.BlockCopy(rx,start,rx,0,received);}
             Flush();
+        }catch(NotSupportedException){
+            if(Host&&listener!=null){
+                try{peer?.Close();}catch(Exception){}
+                peer=null;received=pending=0;Notice="游戏版本不同，请双方更新至同一版后重试";
+            }else Close("游戏版本不同，请双方更新至同一版后重试");
         }catch(Exception){
             if(Host&&!Active&&listener!=null){
                 try{peer?.Close();}catch(Exception){}

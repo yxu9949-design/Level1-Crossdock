@@ -2,7 +2,13 @@
 
 Unity HDRP 原工程与发行入口。第三方素材仍受原许可约束，来源和署名见游戏内附说明。
 
-## Windows 64 位
+## 双人求生测试 · v0.2.4-coop.1
+
+[下载双人测试版 ZIP](https://github.com/yxu9949-design/Level1-Crossdock/releases/download/v0.2.4-coop.1/Crossdock-v0.2.4-coop.1-Win64.zip) · [给队友的联机指南](COOP-TEST.md) · [预发布页与校验文件](https://github.com/yxu9949-design/Level1-Crossdock/releases/tag/v0.2.4-coop.1)
+
+两人都用这一版，分别完整解压到新文件夹，启动 **Windows-HDRP/Level0.exe**。先在同一局域网或 Radmin VPN 会合，再选 **多人模式**。Level 0 彼此隔离，进入 Level 1 后共享物资和标记。此包独立于正式版，**不要用下方正式版更新器安装测试版**。
+
+## Windows 64 位 · 正式版
 
 - **已经安装旧版**：先退出游戏。已有 **更新游戏.exe** 就直接双击并按回车确认。如果没有，[只下载小更新器](https://github.com/yxu9949-design/Level1-Crossdock/releases/latest/download/Crossdock-Updater.zip)，把其中的 **更新游戏.exe** 放到与 Windows-HDRP、实体模型 两个文件夹同级的位置，再运行。
 - **第一次玩**：[下载 Windows 完整游戏 ZIP](https://github.com/yxu9949-design/Level1-Crossdock/releases/latest/download/Crossdock-Win64.zip)。完整解压，打开 **Windows-HDRP/Level0.exe**。已包含更新器，无需安装 Unity。不要下载 Source code 或仓库的 Download ZIP。

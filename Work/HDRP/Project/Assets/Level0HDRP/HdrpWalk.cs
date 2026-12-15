@@ -512,6 +512,7 @@ public sealed partial class HdrpWalk : MonoBehaviour
     }
     void ShowSector()
     {
+        trailDirty=true;
         if(!sockets){kit?.Dress();return;}
         var prior=activeLeaf;
         MatchSleeves();
@@ -1044,7 +1045,7 @@ public sealed partial class HdrpWalk : MonoBehaviour
         {
             if(p.paused)return;
             var pos=p.transform.position;
-            bool danger=p.Dead||p.red.Inside||p.red.Blind||p.inDepot;
+            bool danger=p.shift.calm>0||p.Dead||p.red.Inside||p.red.Blind||p.inDepot;
             float stress=Mathf.Clamp01((50-(float)p.sanity.Points)/45);
             bool inPassage=p.stream.Inside?
                 ((Mathf.Abs(pos.x-EndlessHall.Stage.x)>9.25f&&Mathf.Abs(pos.z)<5.2f)
@@ -1407,9 +1408,9 @@ public sealed partial class HdrpWalk : MonoBehaviour
         bed=Loop(drone);local=Loop(coil);
         if(!inDepot)echoes=new EchoDirector(this);
         MountKit();
-        StartJourney();
         uiFont=Font.CreateDynamicFontFromOSFont(new[]{"Microsoft YaHei UI","Microsoft YaHei","SimHei"},22);
         chinese=uiFont && uiFont.HasCharacter('返');
+        StartJourney();
         SetPause(false);
         var ticket=arriving;arriving=null;
         if(ticket!=null)Receive(ticket);else if(!LanPair.Active)ResumeEntry();
@@ -1527,7 +1528,7 @@ public sealed partial class HdrpWalk : MonoBehaviour
 
     void LampPower()
     {
-        torch.intensity=red.Candela;
+        torch.intensity=red.Candela*(toolMode==4?.12f:1f);
         torch.range=red.Reach;
         torch.enabled=wantsTorch && (!inDepot||shift.battery>0)&&!bagOpen&&red.Seconds<red.OutAt;
     }
@@ -1798,7 +1799,7 @@ public sealed partial class HdrpWalk : MonoBehaviour
     }
     void SetPause(bool open)
     {
-        if(open){hold=scuff=0;forwardIntent=rushing=false;}
+        if(open){EndTools();hold=scuff=0;forwardIntent=rushing=false;}
         if(paused && !open)Save();
         paused=open;AudioListener.pause=paused;
         SetPointer(open||bagOpen);
@@ -1841,6 +1842,9 @@ public sealed partial class HdrpWalk : MonoBehaviour
             if(DeathTick(Mathf.Min(.1f,Time.unscaledDeltaTime))||Input.GetKeyDown(KeyCode.Return)||Input.GetKeyDown(KeyCode.KeypadEnter))RestartLevel();
             return;
         }
+        if(!paused&&(toolMode>=0||wrapping>0)&&(Input.GetKeyDown(KeyCode.Escape)||Input.GetMouseButtonDown(1)||Input.GetKeyDown(KeyCode.B))){
+            EndTools();return;
+        }
         if(bagOpen&&(Input.GetKeyDown(KeyCode.Escape)||Input.GetKeyDown(KeyCode.F8))){BagView(false);return;}
         if(HandleOverlay()){
             if(pairRun&&paused&&inDepot){NightTick(Mathf.Min(.06f,Time.deltaTime));if(Dead)SetPause(false);}
@@ -1871,15 +1875,17 @@ public sealed partial class HdrpWalk : MonoBehaviour
                              (Input.GetKey(KeyCode.W)?1:0)-(Input.GetKey(KeyCode.S)?1:0));
         bool running=AdvanceBody(dt,Drinking||bagOpen?Vector3.zero:move,Input.GetKey(KeyCode.LeftShift),
             Input.GetKey(KeyCode.LeftControl)||Input.GetKey(KeyCode.RightControl),
-            !bagOpen&&!packBlock&&!Drinking&&Input.GetKeyDown(KeyCode.Space),!bagOpen&&!packBlock&&Input.GetKey(KeyCode.E),
+            !bagOpen&&!packBlock&&!Drinking&&Input.GetKeyDown(KeyCode.Space),!bagOpen&&!packBlock&&!HandsBusy&&Input.GetKey(KeyCode.E),
             bagOpen||packBlock?0:Input.GetAxisRaw("Mouse X")*sensitivity,bagOpen||packBlock?0:Input.GetAxisRaw("Mouse Y")*sensitivity);
         TickHunger(dt,running,travelSpeed>.1f);
         StepExposure(Time.deltaTime);
         echoes?.Tick(dt);
-        if(Dead || red.Blind){GatePower(false);if(Drinking)ResetBottle();return;}
-        TickJourney(dt,!bagOpen&&!packBlock&&Input.GetKey(KeyCode.E));
-        if(Dead){GatePower(false);return;}
-        FitKit(dt,!bagOpen&&!packBlock&&!usingSeam&&Input.GetKeyDown(KeyCode.E));
+        if(Dead || red.Blind){EndTools();GatePower(false);if(Drinking)ResetBottle();return;}
+        TickJourney(dt,!bagOpen&&!packBlock&&!HandsBusy&&Input.GetKey(KeyCode.E));
+        if(Dead){EndTools();GatePower(false);return;}
+        bool occupied=HandsBusy;
+        FieldTick(dt);
+        FitKit(dt,!occupied&&!bagOpen&&!packBlock&&!usingSeam&&Input.GetKeyDown(KeyCode.E));
         packBlock=false;
         TraceBuzz(dt);
         if(motion.ground&&!motion.side&&(landed||stride>=(running?.95f:body.height<1.65f?.59f:.77f)))
@@ -2499,9 +2505,14 @@ public sealed partial class HdrpWalk : MonoBehaviour
                 factor=Mathf.Min(factor,(hits[i].distance-.017f)/length);
             return Mathf.Clamp(factor,.12f,1f);
         }
+        // Never cross-fade a raised hand through the inspection or marking UI.
+        public void ClearForeground(){
+            right.gameObject.SetActive(false);left.gameObject.SetActive(false);glove.gameObject.SetActive(false);
+            reach=0;reaching=false;
+        }
         void Aim(Transform item,Vector3 at,Quaternion rot,float lift)
         {
-            var on=lift>.008f;
+            var on=lift>.008f&&!p.bagOpen&&p.toolMode<0;
             if(item.gameObject.activeSelf!=on)item.gameObject.SetActive(on);
             item.localRotation=rot;
             var front=item==right?V(0,0,.122f):item==left?V(0,.058f,.118f):V(0,.024f,.121f);
@@ -2538,6 +2549,8 @@ public sealed partial class HdrpWalk : MonoBehaviour
         public void Tick(float dt,bool interact)
         {
             time+=dt;p.FinderTick(dt);
+            bool showBody=!p.bagOpen&&p.toolMode<0;
+            if(rig.gameObject.activeSelf!=showBody)rig.gameObject.SetActive(showBody);
             if(home==p.stream.Inside||(!home&&stamp!=p.stream.Cell))Dress();
             Interact(dt,interact);
             var speed=Mathf.Min(4.15f,p.travelSpeed);
@@ -2624,7 +2637,7 @@ public sealed partial class HdrpWalk : MonoBehaviour
             TextAt(w-265,111,240,38,L("已静音  ·  M 恢复声音","Muted  /  M to unmute"),17,Amber,TextAnchor.MiddleCenter);
         }
         if(!paused&&!Dead&&!red.Blind&&(coordinates||practice))PracticeInfo(w,h);
-        if(!bagOpen&&!paused&&!Dead&&!red.Blind&&actionHint!=null)
+        if(!bagOpen&&!HandsBusy&&!paused&&!Dead&&!red.Blind&&actionHint!=null)
         {
             Fill(w/2-254,h-163,508,42,new Color(.035f,.027f,.014f,.78f));
             TextAt(w/2-250,h-162,500,40,actionHint,19,Amber,TextAnchor.MiddleCenter);
@@ -3231,7 +3244,7 @@ public sealed partial class HdrpWalk
         if(inDepot||!Application.isPlaying)BuildNight();
         if(!inDepot)ChangeResidue();
         if(inDepot)ShowWorld();
-        Caption(L("V 查看干扰  /  留意潮痕和墙里的声音","V: check interference. Follow damp marks and drips."),7);
+        Caption(L("V 查看干扰  /  B 挎包可取粉笔  /  留意潮痕与水声","V: interference   /   B: chalk. Follow damp marks and drips."),7);
     }
     AudioSource Channel(string title,float distance)
     {
@@ -3325,14 +3338,14 @@ public sealed partial class HdrpWalk
         usingSeam=false;
         bool pressed=use&&!panelKey;panelKey=use;
         if(red.Inside||motion.side||Dead||!motion.ground||fade>0){hold=scuff=0;return;}
-        if(bagOpen){hold=scuff=0;usingSeam=true;return;}
+        if(bagOpen||HandsBusy){hold=scuff=0;usingSeam=true;return;}
         if(ClueFocus(pressed)){hold=scuff=0;return;}
         if(LootFocus(pressed)){hold=scuff=0;usingSeam=true;return;}
         if(UsePanel(pressed)){scuff=0;return;}
         if(inDepot&&!drank&&Aligned(Supply,2.04f))
         {
             usingSeam=true;hold=0;
-            if(pickBottle&&PackOne(0,Supply)){drank=true;bottle.gameObject.SetActive(false);return;}
+            if(pickBottle&&!awaitLoot&&PackOne(0,Supply)){drank=true;bottle.gameObject.SetActive(false);return;}
             if(!practice&&sanity.Points>=99.99){actionHint=L("G 收入挎包  ·  杏仁水   /   理智已满","Almond water / Already full");return;}
             actionHint=practice&&sanity.Points>=99.99?L("E  试饮杏仁水  /  理智已满","E   Sample water / SAN full"):
                 L("E  饮用杏仁水   /   G  收入挎包","E   Almond water  /  Restore up to 35 SAN");
@@ -3497,7 +3510,7 @@ public sealed partial class HdrpWalk
 
     [Serializable] sealed class CrossingSave
     {
-        public int version=2;
+        public int version=3;
         public ShiftState stock;public bool off;
         public bool deck,drank,lamp,film;
         public Vector3 pos,returnTo;
@@ -3553,7 +3566,12 @@ public sealed partial class HdrpWalk
         try
         {
             System.IO.Directory.CreateDirectory(System.IO.Path.GetDirectoryName(file));
-            System.IO.File.WriteAllText(file+".tmp",JsonUtility.ToJson(s));
+            if(!shift.Sane())return false;
+            string json=JsonUtility.ToJson(s);
+            var check=JsonUtility.FromJson<CrossingSave>(json);
+            if(check?.stock==null||!check.stock.Sane()||EndlessHall.Restore(check.layout)==null)return false;
+            BackupEntryV2(file);
+            System.IO.File.WriteAllText(file+".tmp",json);
             if(System.IO.File.Exists(file))System.IO.File.Replace(file+".tmp",file,null);
             else System.IO.File.Move(file+".tmp",file);
             return true;
@@ -3573,10 +3591,12 @@ public sealed partial class HdrpWalk
             s=JsonUtility.FromJson<CrossingSave>(System.IO.File.ReadAllText(file));
         }
         catch(Exception e){Debug.LogWarning("Checkpoint: "+e.Message);return false;}
-        if(s==null||s.version!=2||!(s.san>0&&s.san<=100)||!Finite(s.heading)||!Finite(s.pitch)
+        if(s==null||(s.version!=2&&s.version!=3)||!(s.san>0&&s.san<=100)||!Finite(s.heading)||!Finite(s.pitch)
             ||!(s.pos.sqrMagnitude<400*400)||s.route.InSpur)return false;
         if(Application.isPlaying&&s.deck!=inDepot)return false;
-        if(s.stock!=null&&!s.stock.Sane())return false;
+        if(s.version==3&&(s.stock==null||s.stock.bag==null||s.stock.bag.Length!=6))return false;
+        if(s.version==2&&s.stock==null)s.stock=new ShiftState{bag=new int[4]};
+        if(!s.stock.Sane())return false;
         var sector=EndlessHall.Restore(s.layout);if(sector==null)return false;
         var delta=s.pos-(s.deck?Yard:sector.Inside?EndlessHall.Stage:Vector3.zero);
         if(Mathf.Abs(delta.y)>5||(s.deck?(!InsideDock(delta)||sector.Inside):
@@ -4040,7 +4060,7 @@ public sealed partial class HdrpWalk
 
         if(drinkTime<=0)
         {
-            if(!fromPack)drank=true;fromPack=false;sanity.SetPoints(sanity.Points+35);notice=4;
+            if(!fromPack)drank=true;fromPack=false;sanity.SetPoints(sanity.Points+35);shift.calm=20;notice=4;
             ResetBottle();Caption(L("瓶口还留着一丝苦杏仁的味道。","A faint trace of bitter almond."));
         }
     }
@@ -5273,19 +5293,40 @@ public sealed partial class HdrpWalk
         return o;
     }
     static readonly string[] goods={"almond","cell","wrap","tin"};
-    static readonly float[] lengths={.239f,.082f,.061175f,.113f};
+    static readonly float[] lengths={.239f,.082f,.061175f,.113f,.080f,.15f};
     // Inventory keeps its original item IDs. Only searchable and dropped props use field meshes.
     string WorldGood(int kind){
         if(kind==1&&patterns.ContainsKey("groundCell"))return "groundCell";
         if(kind==3&&patterns.ContainsKey("groundTin"))return "groundTin";
         return goods[kind];
     }
-    static readonly string[] goodsCN={"杏仁水","手电电池","止血绷带","肉罐头"};
-    static readonly string[] goodsEN={"Almond water","Dry cell","Bandage","Ration"};
+    static readonly string[] goodsCN={"杏仁水","手电电池","止血绷带","肉罐头","白粉笔","荧光棒"};
+    static readonly string[] goodsEN={"Almond water","Dry cell","Bandage","Ration","Chalk","Glow stick"};
     string ItemName(int i)=>L(goodsCN[i],goodsEN[i]);
     [Serializable] sealed class Fallen {public int kind;public Vector3 pos;}
+    [Serializable] sealed class TrailSign {
+        // -2: depot, -1: home hall. Outer rooms use logical address + authored leaf.
+        public int room,cx,cz,surface,shape,turn,owner,id;
+        public Vector3 pos,normal;
+        public float seconds;
+        public bool Valid(){
+            return room>=-2&&room<16&&surface!=0&&id>0&&owner>=0&&owner<=1&&shape>=0&&shape<=3&&turn>=0&&turn<4
+                &&normal.sqrMagnitude>.995f&&normal.sqrMagnitude<1.005f&&pos.sqrMagnitude<9000
+                &&(room!=-2||InsideDock(pos))&&(shape==3?room==-2&&seconds>0&&seconds<=90&&normal.y>.96f:seconds==0&&Mathf.Abs(normal.y)<.02f);
+        }
+    }
     [Serializable] sealed class ShiftState{
-        public int[] bag=new int[4];
+        // Slots 0..3 are on disk in all versions. A new run starts with two tools.
+        public int[] bag={0,0,0,0,1,1};
+        public int chalkSpent;
+        public List<TrailSign> trail=new List<TrailSign>();
+        public bool CanDrop(int k)=>k>=0&&k<bag.Length&&bag[k]>(k==4&&chalkSpent!=0?1:0);
+        public bool SpendTool(int k){
+            if((k!=4&&k!=5)||bag[k]<1)return false;
+            if(k==4&&++chalkSpent<8)return true;
+            if(k==4)chalkSpent=0;
+            --bag[k];return true;
+        }
         public float battery=100,blood=100,calm,fatigue,recovery,hunger;
         public bool winded;
         public int openMask,takenMask;
@@ -5297,9 +5338,19 @@ public sealed partial class HdrpWalk
         public bool Sane(){
             if(!(hunger>=0&&hunger<=100&&fatigue>=0&&fatigue<=100&&recovery>=0&&recovery<=1.501f))return false;
             if(route<0||route>31||(route&4)!=0&&(route&3)!=3||(route&8)!=0&&(route&4)==0||(route&16)!=0&&(route&8)==0)return false;
-            if(bag==null||bag.Length!=4||floor==null||floor.Count>24||!(battery>=0&&battery<=100&&blood>=0&&blood<=100&&calm>=0&&calm<=120&&timer>=0&&timer<=240)||stage<0||stage>3)return false;
-            foreach(int n in bag)if(n<0||n>8)return false;
-            foreach(var f in floor)if(f==null||f.kind<0||f.kind>3||!InsideDock(f.pos)||!(f.pos.sqrMagnitude<7600&&Mathf.Abs(f.pos.y)<4))return false;
+            if(bag==null||(bag.Length!=4&&bag.Length!=6)||floor==null||floor.Count>24||!(battery>=0&&battery<=100&&blood>=0&&blood<=100&&calm>=0&&calm<=120&&timer>=0&&timer<=240)||stage<0||stage>3)return false;
+            int total=0;
+            foreach(int n in bag){if(n<0||n>8)return false;total+=n;}
+            if(total>8||chalkSpent<0||chalkSpent>=8||(chalkSpent!=0&&(bag.Length<5||bag[4]==0)))return false;
+            int pens0=0,pens1=0,sticks=0;
+            if(trail!=null)foreach(var m in trail){
+                if(m==null||!m.Valid())return false;
+                if(m.shape==3)sticks++;else if(m.room==-2)pens1++;else pens0++;
+            }
+            if(sticks>6||pens0>32||pens1>32)return false;
+            foreach(var f in floor)if(f==null||f.kind<0||f.kind>=bag.Length||!InsideDock(f.pos)||!(f.pos.sqrMagnitude<7600&&Mathf.Abs(f.pos.y)<4))return false;
+            if(bag.Length==4)Array.Resize(ref bag,6);
+            if(trail==null)trail=new List<TrailSign>();
             return true;
         }
     }
@@ -5314,9 +5365,10 @@ public sealed partial class HdrpWalk
         public Puppet rig;public int style;public Vector3 at,aim;public float angle;
         public int[] kinds;public Transform[] stacks;
     }
+    CacheBox lootBox;int boxChoice;
     readonly List<CacheBox> crates=new List<CacheBox>();
     readonly List<Transform> loose=new List<Transform>();
-    readonly Transform[] display=new Transform[4];
+    readonly Transform[] display=new Transform[6];
     Transform packView,bagArt;
     Light caseLight;
     void CacheAt(int kind,float x,float z,float yaw,params int[] items){
@@ -5331,25 +5383,28 @@ public sealed partial class HdrpWalk
             float y=kind==1?.8755f+j*.441f:kind==0?.15f:.39f;
             if(kind==1&&j==2)y=.4465f;
             var loc=P(kind==1?.056f*(1-j):(j-(items.Length-1)*.5f)*.164f,y,kind==1?-.103f:0);
-            c.stacks[j]=Sew(c.rig.root,WorldGood(items[j]),loc,j%2==0?13:-21,1.28f).root;
+            c.stacks[j]=items[j]>=4?ToolProp(c.rig.root,items[j],loc,true):Sew(c.rig.root,WorldGood(items[j]),loc,j%2==0?13:-21,1.28f).root;
         }
         Shade(x,z,w,d);crates.Add(c);
     }
     void SetupSupply(){
         CacheAt(2,1.94f,-9.1f,0,0,1,2);
-        CacheAt(0,-2.05f,-9.16f,10,1,3);
+        CacheAt(0,-2.05f,-9.16f,10,1,3,4);
         CacheAt(1,2.05f,-5.75f,0,2,0,3);
         CacheAt(2,-30.74f,-11,90,1,3,0);
-        CacheAt(0,30.9f,-10,-90,1,2);
+        CacheAt(0,30.9f,-10,-90,1,2,5);
         CacheAt(1,44.83f,42.21f,0,0,3,2);
-        CacheAt(0,34.2f,24,0,1,2);
-        CacheAt(2,-15.3f,39.2f,0,3,0);
+        CacheAt(0,34.2f,24,0,1,2,4);
+        CacheAt(2,-15.3f,39.2f,0,3,0,5);
         FitPack();
     }
     void FitPack(){
         packView=NodeAt(eye.transform,"Pack / view",Vector3.zero);
         bagArt=Sew(packView,"satchel",P(-.186f,-.174f,.654f),-27,.80f).root;
-        for(int i=0;i<4;i++)display[i]=Sew(packView,goods[i],Vector3.zero).root;
+        for(int i=0;i<display.Length;i++){
+            display[i]=i<4?Sew(packView,goods[i],Vector3.zero).root:ToolProp(packView,i,Vector3.zero,false);
+            display[i].gameObject.SetActive(false);
+        }
         foreach(var r in packView.GetComponentsInChildren<Renderer>())r.shadowCastingMode=ShadowCastingMode.Off;
         caseLight=Lamp(packView,P(.06f,.216f,.202f),7,.73f,false,RGB(1,.88f,.69f));
         packView.gameObject.SetActive(false);
@@ -5367,6 +5422,7 @@ public sealed partial class HdrpWalk
     Transform FloorItem(int kind,Vector3 pos){
         // Drop coordinates retain the old 9 mm offset in saves; new meshes have a bottom pivot.
         if(kind!=0)pos.y-=.0085f;
+        if(kind>=4)return ToolProp(depot,kind,pos,true);
         return Sew(depot,WorldGood(kind),pos,kind==1?8:kind==3?-8:19,1.2f).root;
     }
     void DoorAngle(CacheBox c){
@@ -5407,11 +5463,18 @@ public sealed partial class HdrpWalk
                 if(tap){shift.openMask|=1<<i;HandEvent(0,c.aim);}
             }else if(c.angle<.95f)actionHint=L("翻找中…","Searching...");
             else{
-                int j=0;while(j<c.kinds.Length&&!c.stacks[j].gameObject.activeSelf)j++;
+                int j=0;
+                if(lootBox!=c){lootBox=c;boxChoice=0;}
+                int dir=Input.mouseScrollDelta.y<0?-1:1;
+                if(Input.mouseScrollDelta.y!=0)boxChoice=(boxChoice+dir+c.kinds.Length)%c.kinds.Length;
+                for(;j<c.kinds.Length;j++){
+                    int slot=(boxChoice+j*(dir<0?c.kinds.Length-1:1))%c.kinds.Length;
+                    if(c.stacks[slot].gameObject.activeSelf){boxChoice=j=slot;break;}
+                }
                 if(j==c.kinds.Length)actionHint=noun+L("  /  空","  /  Empty");
                 else{
                     int k=c.kinds[j];
-                    actionHint=L("E  拾取 ","E  Pack ")+ItemName(k)+"    ·    B "+L("挎包","Bag");
+                    actionHint=L("E  拾取 ","E  Pack ")+ItemName(k)+L("    ·    滚轮换物    B 挎包","    /    Wheel cycle    B Bag");
                     if(tap&&PairRequest(1,3*i+j,k,c.aim-Yard))return true;
                     if(tap&&PackOne(k,c.aim)){shift.takenMask|=1<<(3*i+j);c.stacks[j].gameObject.SetActive(false);}
                 }
@@ -5430,7 +5493,12 @@ public sealed partial class HdrpWalk
         bagOpen=open;
         SetPointer(open||paused);
         if(packView)packView.gameObject.SetActive(open);
-        if(open){inspectYaw=inspectTilt=packTime=0;hold=0;panelKey=true;LampPower();}
+        if(open){
+            inspectYaw=inspectTilt=packTime=0;hold=rummage=0;panelKey=true;
+            kit?.ClearForeground();
+            if(shift.bag[selected]==0){for(int i=0;i<shift.bag.Length;i++)if(shift.bag[i]>0){selected=i;break;}}
+            LampPower();
+        }
         else{packBlock=true;if(body)LampPower();}
     }
     void PresentBag(float dt){
@@ -5438,7 +5506,7 @@ public sealed partial class HdrpWalk
         float factor=Ease01(packTime/.22f);
         packView.localPosition=P(0,-.257f*(1-factor),0);
         bagArt.localRotation=Quaternion.Euler(-5f,-27f,-4f+1.25f*Mathf.Sin(packTime*2));
-        for(int i=0;i<4;i++){
+        for(int i=0;i<display.Length;i++){
             bool on=selected==i&&shift.bag[i]>0;
             Transform item=display[i];item.gameObject.SetActive(on);if(!on)continue;
             float showSize=i==1?.148f:i==3?.163f:.145f;
@@ -5460,7 +5528,9 @@ public sealed partial class HdrpWalk
     void DropPack(){
         if(awaitLoot)return;
         if(!inDepot){Toast(L("请在 Level 1 放下物品","Drop in Level 1"));return;}
-        if(shift.bag[selected]<=0||shift.floor.Count>=24)return;
+        if(shift.bag[selected]<=0)return;
+        if(!shift.CanDrop(selected)){Toast(L("用过的粉笔留在包内，只能放下整支","Only fresh chalk can be dropped"));return;}
+        if(shift.floor.Count>=24){Toast(L("地面物资过多","Too many loose items"));return;}
         var p=transform.position+transform.forward*1.02f+Vector3.up*.53f;
         if(!Physics.Raycast(p,Vector3.down,out var h,1.08f,~0,QueryTriggerInteraction.Ignore)||h.normal.y<.93f||
            !InsideDock(h.point-Yard)||OnPuddle(h.point)||!ItemVisible(h.point+Vector3.up*.09f)){
@@ -5474,8 +5544,12 @@ public sealed partial class HdrpWalk
         BagView(false);HandEvent(1,h.point);
     }
     void Consume(int k){
-        if(awaitLoot)return;
+        if(awaitLoot||toolMode>=0||wrapping>0)return;
         if(shift.bag[k]==0){Toast(L("包里没有","Out of ")+ItemName(k));return;}
+        if(k>=4){
+            if(k==5&&!inDepot){Toast(L("荧光棒在 Level 1 使用","Use glow sticks in Level 1"));return;}
+            BagView(false);toolMode=k;hold=scuff=rummage=0;kit?.ClearForeground();LampPower();return;
+        }
         if(k==0){
             if(!inDepot){Toast(L("回到 Level 1 后饮用","Drink in Level 1"));return;}
             if(!practice&&sanity.Points>=99.99){Toast(L("理智已满","Already full"));return;}
@@ -5486,18 +5560,20 @@ public sealed partial class HdrpWalk
             shift.battery=100;wantsTorch=true;
         }else if(k==2){
             if(shift.blood>=100){Toast(L("未受伤","No wounds"));return;}
-            shift.blood=Mathf.Min(100,shift.blood+46);
+            BagView(false);wrapStart=shift.blood;wrapping=WrapSeconds;return;
         }else{
             if(shift.hunger<.5f){Toast(L("已经吃饱了","Already full"));return;}
             shift.hunger=Mathf.Max(0,shift.hunger-45f);
+            CanOpen(eye.transform.position);
+            if(inDepot&&LanPair.Linked){var sound=LanPair.Begin(LanPair.Tin);Vec(sound,eye.transform.position-Yard);LanPair.Commit();}
         }
         shift.bag[k]--;BagView(false);notice=4;
-        if(k!=0){HandEvent(k==1?2:1,eye.transform.position);Toast(L("已使用  ·  ","Used  /  ")+ItemName(k));}
+        if(k!=0){if(k!=3)HandEvent(k==1?2:1,eye.transform.position);Toast(L("已使用  ·  ","Used  /  ")+ItemName(k));}
     }
     static float HudScale=>Mathf.Max(.01f,Mathf.Min(Screen.height/1080f,Screen.width/1290f));
-    static Rect PackCell(int i,float w,float h)=>new Rect(w*.5f-450+225*i,h-178,225,62);
+    static Rect PackCell(int i,float w,float h)=>new Rect(w*.5f-450+300*(i%3),h-210+58*(i/3),300,58);
     static int PackAt(Vector2 point,float w,float h){
-        for(int i=0;i<4;i++)if(PackCell(i,w,h).Contains(point))return i;
+        for(int i=0;i<6;i++)if(PackCell(i,w,h).Contains(point))return i;
         return -1;
     }
     static Vector2 BagPointer=>new Vector2(Input.mousePosition.x,Screen.height-Input.mousePosition.y)/HudScale;
@@ -5513,7 +5589,7 @@ public sealed partial class HdrpWalk
     }
     void PackControls(float dt){
         pickBottle=false;
-        if(Dead||motion.side||Drinking||red.Inside)return;
+        if(Dead||motion.side||Drinking||red.Inside||toolMode>=0||wrapping>0)return;
         if(Input.GetKeyDown(KeyCode.B)&&(inDepot||bagOpen||CountPack()>0))BagView(!bagOpen);
         if(!bagOpen){
             if(!inDepot)return;
@@ -5522,8 +5598,8 @@ public sealed partial class HdrpWalk
             return;
         }
         int scroll=(int)Mathf.Sign(Input.mouseScrollDelta.y);
-        if(Input.mouseScrollDelta.y!=0)selected=(selected-scroll+4)%4;
-        for(int i=0;i<4;i++)if(Input.GetKeyDown((KeyCode)((int)KeyCode.Alpha1+i)))selected=i;
+        if(Input.mouseScrollDelta.y!=0)selected=(selected-scroll+6)%6;
+        for(int i=0;i<6;i++)if(Input.GetKeyDown((KeyCode)((int)KeyCode.Alpha1+i)))selected=i;
         if(Input.GetMouseButton(1)){
             inspectYaw-=Input.GetAxisRaw("Mouse X")*5;inspectTilt=Mathf.Clamp(inspectTilt+Input.GetAxisRaw("Mouse Y")*5,-88,88);
         }
@@ -5531,19 +5607,20 @@ public sealed partial class HdrpWalk
         PackAction(Input.GetMouseButtonDown(0),Input.GetKeyDown(KeyCode.E),Input.GetKeyDown(KeyCode.Q),
             BagPointer,Screen.width/HudScale,Screen.height/HudScale);
     }
-    float HandLift=>Mathf.Sin(Mathf.PI*Mathf.Clamp01(rummage/.56f));
+    float HandLift=>wrapping>0?.65f+.3f*Mathf.Sin(12*wrapping):Mathf.Sin(Mathf.PI*Mathf.Clamp01(rummage/.56f));
     void ShiftHUD(float w,float h){
-        if((!inDepot&&!bagOpen)||paused||Dead)return;
+        if(paused||Dead||red.Inside)return;
+        FieldHUD(w,h);
         if(bruise>0)Fill(0,0,w,h,new Color(.55f,.047f,.017f,.2f*bruise));
         if(bagOpen){
             FieldInventory(w,h);
-        }else if(shift.battery<21||notice>0){
+        }else if(inDepot&&(shift.battery<21||notice>0)){
             Fill(w-245,h-99,203,34,new Color(.012f,.012f,.016f,.7f));
             TextAt(w-235,h-99,190,34,L("电池 ","Cell ")+Mathf.CeilToInt(shift.battery)+"%   B "+L("挎包","Bag"),16,shift.battery<20?Amber:Color.white);
         }
         if(alertTime>0){
-            Fill(w*.5f-282,h-299,564,42,new Color(.015f,.014f,.017f,.88f));
-            TextAt(w*.5f-276,h-298,552,42,alertMsg,19,Amber,TextAnchor.MiddleCenter);
+            Fill(w*.5f-282,h-(bagOpen?344:299),564,42,new Color(.015f,.014f,.017f,.88f));
+            TextAt(w*.5f-276,h-(bagOpen?343:298),552,42,alertMsg,19,Amber,TextAnchor.MiddleCenter);
         }
     }
 
@@ -5909,7 +5986,7 @@ public sealed partial class HdrpWalk
         var delta=you-a.here;
         if(a.kind!=0&&a.mode==Drive.Chase&&delta.sqrMagnitude<(a.kind==1?7.84f:6.76f)&&Sight(a.here,you))Strike(a,delta);
         if(delta.sqrMagnitude>=1.22f*1.22f||BeamHolds(a,delta)||!Sight(a.here,you))return;
-        if(bagOpen)BagView(false);
+        EndTools();if(bagOpen)BagView(false);
         if(Drinking){
             if(fromPack)shift.bag[0]++; // Interrupted before Sip applied the benefit.
             ResetBottle();
@@ -6211,6 +6288,7 @@ public sealed partial class HdrpWalk
     }
     float entryTime;
     void ResetShiftView(){
+        EndTools();trailDirty=true;
         if(!depot||packView==null)return;
         if(bagOpen)BagView(false);
         packBlock=false;alertTime=entryTime=rummage=bruise=recall=silentStep=spray=0;
@@ -6226,11 +6304,16 @@ public sealed partial class HdrpWalk
     void NightTick(float dt){
         if(Dead)return;
         entryTime+=dt;
+        if(!PairFollower)AgeSigns(dt);
         bruise=Mathf.Max(0,bruise-dt*1.9f);rummage=Mathf.Max(0,rummage-dt);alertTime=Mathf.Max(0,alertTime-dt);
         shift.calm=Mathf.Max(0,shift.calm-dt);
-        if(wantsTorch&&!Drinking&&!bagOpen){
-            shift.battery=Mathf.Max(0,shift.battery-dt*.275f);
-            if(shift.battery<=0){wantsTorch=false;LampPower();Toast(L("电池耗尽   /   R 换电池","Battery empty / R"));}
+        bool beam=wantsTorch&&!Drinking&&!bagOpen;
+        bool boostView=recording&&!bagOpen&&!Drinking&&!HandsBusy&&Input.GetKey(KeyCode.LeftAlt)&&shift.battery>0;
+        if(boostView&&!viewFill)viewFill=Lamp(eye.transform,P(0,0,.14f),3.2f,4.2f,false,RGB(.72f,.93f,.87f));
+        if(viewFill)viewFill.enabled=boostView;
+        if(beam||boostView){
+            shift.battery=Mathf.Max(0,shift.battery-dt*((beam?.275f:0)+(boostView?.55f:0)));
+            if(shift.battery<=0){if(viewFill)viewFill.enabled=false;wantsTorch=false;LampPower();Toast(L("电池耗尽   /   R 换电池","Battery empty / R"));}
         }
         for(int i=0;i<crates.Count;i++){
             CacheBox c=crates[i];
@@ -7012,7 +7095,7 @@ public sealed partial class HdrpWalk {
             var file=new System.IO.FileInfo(EntryPath);
             if(!file.Exists||file.Length>200000)return false;
             var s=JsonUtility.FromJson<CrossingSave>(System.IO.File.ReadAllText(file.FullName));
-            return s!=null&&s.version==2&&s.deck;
+            return s!=null&&(s.version==2||s.version==3)&&s.deck;
         }catch(Exception){return false;}
     }
     [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
@@ -7071,7 +7154,7 @@ public sealed partial class HdrpWalk {
     }
     void AfterTest(int request){
         if(blocked||!practice||!inDepot)return;
-        if(request==160){shift.bag=new[]{1,1,1,1};shift.battery=25;shift.blood=54;shift.hunger=60;Toast(L("按 B 打开挎包","Press B for supplies"));}
+        if(request==160){shift.bag=new[]{1,1,1,1,1,1};shift.chalkSpent=0;shift.battery=25;shift.blood=54;shift.hunger=60;Toast(L("按 B 打开挎包","Press B for supplies"));}
         else if(request>=161&&request<=163)DrillActor(request-161);
         else if(request==143)SwitchDrill(true);
     }
@@ -7529,7 +7612,7 @@ public sealed partial class HdrpWalk {
         Fill(x,y+778,505,1,Thread);
         TextAt(x,y+796,626,26,L("WASD 移动      Shift 快跑      Ctrl 蹲下      空格 跳跃      E 交互 / 侧身","WASD Move    Shift Run    Ctrl Duck    Space Jump    E Use / Squeeze"),16,Marginal);
         TextAt(x,y+829,650,26,L("V 录像机      F 手电      B 挎包      Tab 理智      F1 帧率      F2 画质","V Tape    F Torch    B Bag    Tab SAN    F1 Stats    F2 Quality"),16,Marginal);
-        TextAt(x,y+874,665,30,pairRun&&inDepot?L("双人探索中菜单不会暂停世界","Online play continues while the menu is open"):inDepot?L("R 换电池     G 收起杏仁水     01 卷帘门返回","R Battery     G Stow water     Return at 01"):L("V 查看干扰   /   迎着潮痕走，也可录像时按住 E","V: investigate. Walk into damp paper or record + hold E."),16,Brass);
+        TextAt(x,y+874,665,30,pairRun&&inDepot?L("双人探索中菜单不会暂停世界","Online play continues while the menu is open"):inDepot?L("R 换电池    G 收起杏仁水    录像时按住左 Alt 补光","R Battery    G Stow water    Tape + Left Alt: fill light"):L("V 查看干扰   /   迎着潮痕走，也可录像时按住 E","V: investigate. Walk into damp paper or record + hold E."),16,Brass);
         Fill(w-525,y+865,466,39,new Color(.015f,.015f,.012f,.50f));
         TextAt(w-571,y+861,490,44,PictureMode+(pairRun?L("    /    双人 · 不存档","    /    Co-op · No save"):practice?"":L("    /    进层时自动保存","    /    Entry autosave")),16,Chalk,TextAnchor.MiddleRight);
         if(resume)SetPause(false);else if(back)ReturnToRun();else if(tools){if(pairRun)PairEnd("已离开双人房间");else OpenConsole(false);}
@@ -7538,22 +7621,27 @@ public sealed partial class HdrpWalk {
     void FieldInventory(float w,float h){
         Wash(0,h-378,w,378,.98f,true);
         float x=w*.5f-450;
-        PrintTitle(x,h-245,325,54,L("随身挎包","Field bag"),33);
-        TextAt(x+315,h-230,585,34,L("容量   ","LOAD   ")+CountPack()+" / 8         "+L("手电电量   ","CELL   ")+Mathf.CeilToInt(shift.battery)+"%",17,Chalk,TextAnchor.MiddleRight);
-        Fill(x,h-179,900,1,Thread);
+        PrintTitle(x,h-278,325,54,L("随身挎包","Field bag"),33);
+        TextAt(x+315,h-263,585,34,L("容量   ","LOAD   ")+CountPack()+" / 8         "+L("手电电量   ","CELL   ")+Mathf.CeilToInt(shift.battery)+"%",17,Chalk,TextAnchor.MiddleRight);
+        Fill(x,h-211,900,1,Thread);
         int hover=PackAt(BagPointer,w,h);
-        for(int i=0;i<4;i++){
+        for(int i=0;i<6;i++){
             var r=PackCell(i,w,h);
             bool active=i==selected;
             if(active||i==hover)Fill(r.x,r.y,r.width,r.height,new Color(.91f,.71f,.42f,hover==i?.084f:.045f));
             if(active)Fill(r.x,r.y-1,r.width,3,Brass);
             TextAt(r.x+12,r.y,40,r.height,"0"+(i+1),14,active?Brass:Marginal);
-            TextAt(r.x+46,r.y,141,r.height,ItemName(i),19,active?Brass:shift.bag[i]>0?Chalk:Marginal);
+            TextAt(r.x+46,r.y,195,r.height,ItemName(i),19,active?Brass:shift.bag[i]>0?Chalk:Marginal);
             TextAt(r.xMax-48,r.y,36,r.height,"× "+shift.bag[i],17,active?Brass:Marginal,TextAnchor.MiddleRight);
         }
-        string desc=selected==0?L("理智 +35","SAN +35"):selected==1?L("更换手电电池","Refill flashlight"):selected==2?L("生命值 +46","Health +46"):L("饱食度 +45","Food +45");
-        TextAt(x,h-95,270,40,desc,18,Brass);
-        TextAt(x+237,h-95,663,40,L("滚轮 / 1–4 选择     右键 旋转     左键 / E 使用     Q 放下     B 收起","Wheel / 1–4 select    RMB rotate    Click / E use    Q drop    B close"),16,Marginal,TextAnchor.MiddleRight);
+        string desc=selected==0?L("理智 +35   /   安定 20 秒","SAN +35   /   20s calm"):
+            selected==1?L("更换手电电池","Refill flashlight"):
+            selected==2?L("生命 +46   /   静止包扎 2 秒","Health +46   /   Stand still 2s"):
+            selected==3?L("饱食 +45   /   开罐有声","Food +45   /   Noisy"):
+            selected==4?L("粉笔剩余 ","Strokes left: ")+(shift.bag[4]*8-shift.chalkSpent):
+            L("近照 90 秒   /   Level 1","90s glow   /   Level 1");
+        TextAt(x,h-78,310,40,desc,17,Brass);
+        TextAt(x+285,h-78,615,40,L("滚轮 / 1–6 选择    右键 旋转    左键 / E 使用    Q 放下    B 收起","Wheel / 1–6 select   RMB rotate   Click / E use   Q drop   B close"),16,Marginal,TextAnchor.MiddleRight);
     }
 }
 
@@ -7606,17 +7694,21 @@ public sealed partial class HdrpWalk {
                 var w=LanPair.Begin(LanPair.Pose);
                 Vec(w,transform.position-Yard);w.Write(transform.eulerAngles.y);w.Write(pitch);
                 w.Write(wantsTorch&&!Drinking&&!bagOpen&&shift.battery>0);w.Write(body.height<1.56f);
-                w.Write((byte)Mathf.Clamp(8-CountPack(),0,8));w.Write((byte)shift.route);LanPair.Commit();
+                w.Write((byte)Mathf.Clamp(8-CountPack(),0,8));w.Write((byte)shift.route);
+                foreach(int qty in shift.bag)w.Write((byte)qty);
+                w.Write((byte)shift.chalkSpent);LanPair.Commit();
             }
             if(seenPeer)PairAvatar(dt);
+            if(!gotPeerFrame){sendTrail=true;gotPeerFrame=true;}
             if(LanPair.Owner&&(worldClock-=dt)<=0){worldClock=.10f;PairSendWorld();}
         }
+        if(!LanPair.Linked)gotPeerFrame=false;
         if(inDepot&&PairFollower&&!gotWorld)return true;
         if(inDepot&&!Dead&&!paused&&land<=0&&drop<=0)PairEcho(dt);
         return false;
     }
     void PairEcho(float dt){
-        if(sanity.Points>50||Sheltered||bagOpen||muted||red.Blind||Pursued())return;
+        if(shift.calm>0||sanity.Points>50||Sheltered||bagOpen||muted||red.Blind||Pursued())return;
         if((echoAfter-=dt)>0)return;
         echoAfter=sanity.Points<=10?5: sanity.Points<=25?10:19;
         if(!echoFoot||!inDepot||soles==null||soles.Length==0)return;
@@ -7677,6 +7769,7 @@ public sealed partial class HdrpWalk {
         w.Write(mask);
         w.Write((byte)shift.floor.Count);
         foreach(var f in shift.floor){w.Write((byte)f.kind);Vec(w,f.pos);}
+        WriteTrail(w);
         foreach(var a in beasts){
             bool on=a.rig.root.gameObject.activeSelf;
             w.Write(on);if(!on)continue;
@@ -7710,12 +7803,13 @@ public sealed partial class HdrpWalk {
         int count=b.ReadByte();RequirePair(count<=24);
         while(shift.floor.Count>count){changed=true;shift.floor.RemoveAt(shift.floor.Count-1);}
         for(int i=0;i<count;i++){
-            int kind=b.ReadByte();RequirePair(kind<4);var pos=Place(b);RequirePair(InsideDock(pos));
+            int kind=b.ReadByte();RequirePair(kind<6);var pos=Place(b);RequirePair(InsideDock(pos));
             if(i>=shift.floor.Count)shift.floor.Add(new Fallen{kind=-1});
             var f=shift.floor[i];if(f.kind!=kind||f.pos!=pos)changed=true;
             f.kind=kind;f.pos=pos;
         }
         if(changed)ApplySupply();
+        ReadTrail(b);
         foreach(var a in beasts){
             bool live=b.ReadBoolean();
             if(!live){if(a.rig.root.gameObject.activeSelf){a.rig.root.gameObject.SetActive(false);a.throat.Stop();}continue;}
@@ -7725,7 +7819,7 @@ public sealed partial class HdrpWalk {
         }
         gotWorld=true;
     }
-    bool gateStatus;
+    bool gateStatus,gotPeerFrame,previousReceipt;
     void PairActor(Stalker a,float dt){
         if(!a.rig.root.gameObject.activeSelf)return;
         var d=a.next-a.here;
@@ -7758,7 +7852,8 @@ public sealed partial class HdrpWalk {
         LanPair.Commit();awaitLoot=true;lootOp=op;lootKind=kind;return true;
     }
     bool PairResolve(int op,int item,int kind,Vector3 pt){
-        if(!seenPeer||!InsideDock(peerGoal)||kind<0||kind>3)return false;
+        if(!seenPeer||!InsideDock(peerGoal)||kind<0||kind>=6)return false;
+        if(op==6||op==7)return PeerTrail(op,item,kind,pt);
         bool Near(Vector3 p)=>Vector3.Distance(p,peerGoal+Vector3.up*1.35f)<=3.15f;
         if(op==0||op==1){
             if(item<0||item>=3*crates.Count)return false;
@@ -7775,6 +7870,9 @@ public sealed partial class HdrpWalk {
             shift.floor.RemoveAt(i);Destroy(loose[i].gameObject);loose.RemoveAt(i);HandEvent(1,Yard+pt);return true;
         }
         if(op==3){
+            if(peerBag[kind]<=(kind==4&&peerWear>0?1:0)||OnPuddle(Yard+pt))return false;
+            if(!Physics.Raycast(Yard+pt+Vector3.up*.18f,Vector3.down,out var ground,.23f,~0,QueryTriggerInteraction.Ignore)||
+                ground.normal.y<.93f||Mathf.Abs((ground.point-Yard).y-pt.y+.009f)>.025f)return false;
             if(!Near(pt)||!InsideDock(pt)||shift.floor.Count>=24||shift.floor.Exists(f=>(f.pos-pt).sqrMagnitude<.0196f))return false;
             shift.floor.Add(new Fallen{kind=kind,pos=pt});loose.Add(FloorItem(kind,pt));return true;
         }
@@ -7791,19 +7889,29 @@ public sealed partial class HdrpWalk {
         if(kind==LanPair.Pose){
             peerGoal=Place(b);peerYaw=Scalar(b,-1,361);peerPitch=Scalar(b,-100,100);
             peerTorch=b.ReadBoolean();peerCrouch=b.ReadBoolean();remoteSpace=b.ReadByte();RequirePair(remoteSpace<=8);
-            int report=b.ReadByte();if(LanPair.Owner)shift.route|=report&(CampNote|LogTape|GateCleared);
+            int report=b.ReadByte();int total=0;
+            for(int k=0;k<peerBag.Length;k++){peerBag[k]=b.ReadByte();total+=peerBag[k];}
+            peerWear=b.ReadByte();RequirePair(total+remoteSpace==8&&peerWear<8&&(peerWear==0||peerBag[4]>0));
+            if(LanPair.Owner)shift.route|=report&(CampNote|LogTape|GateCleared);
             seenPeer=true;
+        }else if(kind==LanPair.Tin){
+            var pt=Place(b);
+            if(seenPeer&&(peerGoal-pt).sqrMagnitude<9)CanOpen(Yard+pt);
         }else if(kind==LanPair.World)PairWorld(b);
         else if(kind==LanPair.Request){
             RequirePair(LanPair.Owner);
             int id=b.ReadInt32();int op=b.ReadByte();int index=b.ReadInt32();int what=b.ReadInt32();var spot=Place(b);
-            RequirePair(id==remoteSeq+1);remoteSeq=id;
-            bool ok=PairResolve(op,index,what,spot);
+            RequirePair(id>0&&(id==remoteSeq+1||id==remoteSeq));
+            if(id!=remoteSeq){remoteSeq=id;previousReceipt=PairResolve(op,index,what,spot);}
+            bool ok=previousReceipt;
             var w=LanPair.Begin(LanPair.Receipt);w.Write(id);w.Write(ok);LanPair.Commit();worldClock=0;
         }else{
-            RequirePair(awaitLoot&&b.ReadInt32()==lootSeq);
+            int answer=b.ReadInt32();bool accepted=b.ReadBoolean();
+            RequirePair(answer>0&&answer<=lootSeq);
+            if(!awaitLoot||answer!=lootSeq)return;
             awaitLoot=false;
-            if(!b.ReadBoolean()){Toast(L("物资或设备状态已改变","State changed"));return;}
+            if(!accepted){Toast(L("物资或设备状态已改变","State changed"));return;}
+            if(lootOp==6){ToolSpent(lootKind);if(toolGhost)toolGhost.gameObject.SetActive(false);}
             if(lootOp==1||lootOp==2)PackOne(lootKind,transform.position);
             if(lootOp==3){shift.bag[lootKind]--;if(bagOpen)BagView(false);Toast(L("物品已放下","Dropped"));}
         }
@@ -8242,5 +8350,356 @@ public sealed partial class HdrpWalk {
             var ray=redDrag.transform.position-ear;
             if(ray.sqrMagnitude<110&&Vector3.Dot(eye.transform.forward,ray.normalized)>.94f)redDrag.Stop();
         }
+    }
+}
+
+// Field supplies: these are lightweight data records, not additional scenes.
+public sealed partial class HdrpWalk {
+    const float WrapSeconds=2f;
+    int toolMode=-1,stroke,headingStep;
+    float wrapping,wrapStart;
+    bool HandsBusy=>toolMode>=0||wrapping>0;
+    bool trailDirty=true,sendTrail=true;
+    int nextSign;
+    Light viewFill;
+    readonly Mesh[] fieldMeshes=new Mesh[4],glyph=new Mesh[3];
+    readonly Material[] fieldCoats=new Material[4];
+    Material freshLight,chalkDust,traceGhost;
+    Transform toolGhost;
+    MeshFilter ghostFace;
+    int ghostType=-1;
+    TrailSign candidate=new TrailSign();
+    bool aimed;
+    int MySide=>pairRun&&!LanPair.Host?1:0;
+    int HereRoom=>inDepot?-2:stream.Inside?stream.Kind:-1;
+    Transform RoomAnchor=>inDepot?depot:stream.Inside&&activeLeaf?activeLeaf.transform:art;
+    bool InRoom(TrailSign m)=>m.room==HereRoom&&(m.room<0||m.cx==stream.Cell.x&&m.cz==stream.Cell.y);
+    static void BackupEntryV2(string file){
+        if(!System.IO.File.Exists(file)||new System.IO.FileInfo(file).Length>200000)return;
+        string raw=System.IO.File.ReadAllText(file);
+        if(!raw.Contains("\"version\":2")&&!raw.Contains("\"version\": 2"))return;
+        var old=JsonUtility.FromJson<CrossingSave>(raw);
+        if(old==null||old.version!=2)return;
+        var dest=file+".before-tools.bak";
+        if(System.IO.File.Exists(dest)){
+            if(System.IO.File.ReadAllText(dest)==raw)return;
+            dest=file+"."+Guid.NewGuid().ToString("N")+".before-tools.bak";
+        }
+        System.IO.File.Copy(file,dest,false);
+        if(System.IO.File.ReadAllText(dest)!=raw)throw new System.IO.IOException("Entry backup mismatch");
+    }
+
+    // The original source GLBs are not needed at runtime. Share the meshes between
+    // inventory, active tool and props; only the inner tube changes on activation.
+    void ToolLibrary(){
+        if(fieldMeshes[0])return;
+        var blob=Resources.Load<TextAsset>("SurveyTools");
+        if(!blob)throw new System.IO.FileNotFoundException("SurveyTools");
+        using var r=new System.IO.BinaryReader(new System.IO.MemoryStream(blob.bytes));
+        if(r.ReadInt32()!=0x31564c53)throw new System.IO.InvalidDataException("SurveyTools header");
+        string[] labels={"Chalk","Carton","Sleeve","Core"};
+        for(int i=0;i<4;i++){
+            var label="Trail / "+labels[i];
+            fieldMeshes[i]=StockMesh(r,label);
+            var m=fieldCoats[i]=Finish(label,Color.white,i<2?.12f:.48f,i==2?.38f:0);
+            m.SetTexture("_BaseColorMap",ReadPhoto(r,0));
+        }
+        freshLight=Finish("Active / phosphor",RGB(1.6f,14,6.2f),.38f,0,true);
+        freshLight.SetTexture("_BaseColorMap",fieldCoats[3].GetTexture("_BaseColorMap"));
+        traceGhost=Finish("Placement / ghost",RGB(.12f,.42f,.31f),.12f,0,true);
+        traceGhost.SetColor("_BaseColor",RGB(.055f,.17f,.13f));
+        chalkDust=Finish("Chalk / strokes",RGB(.96f,.94f,.87f),.06f);
+    }
+    Transform ToolProp(Transform parent,int k,Vector3 loc,bool rest,bool lit=false,bool preview=false){
+        ToolLibrary();
+        var root=NodeAt(parent,k==4?"Survey chalk":"Chemical light",loc);
+        Transform Piece(int i,Vector3 at)=>Part(root,fieldMeshes[i],preview?traceGhost:i==3&&lit?freshLight:fieldCoats[i],at,Vector3.one);
+        if(k==4){
+            if(rest)Piece(1,Vector3.zero);
+            else Piece(0,P(0,.04f,0));
+        }else{
+            Piece(2,P(0,.075f,0));Piece(3,P(0,.075f,0));
+            if(rest){
+                root.localRotation=Quaternion.Euler(0,24,90);
+                root.localPosition+=P(.0685f,.011f,-.0305f);
+                if(lit)Lamp(root,P(.075f,.075f,0),1.65f,2.35f,false,RGB(.24f,1,.52f));
+            }
+        }
+        return root;
+    }
+    Mesh ChalkShape(int type){
+        if(glyph[type])return glyph[type];
+        // Paper-grain edge and skips, with one shared mesh per symbol.
+        var points=new List<Vector3>();var tris=new List<int>();
+        var rng=new System.Random(997+type);
+        float Jitter()=>((float)rng.NextDouble()-.5f)*.004f;
+        void Line(float ax,float ay,float bx,float by){
+            var a=P(-ax,ay,0);var b=P(-bx,by,0);var d=(b-a).normalized;
+            var across=P(-d.y,d.x,0);
+            for(int k=-1;k<=1;k++){
+                int count=22,prev=-1;
+                for(int j=0;j<=count;j++){
+                    var t=Vector3.Lerp(a,b,(float)j/count)+across*(k*.009f+Jitter());
+                    float width=k==0?.008f+Jitter():.0013f;
+                    int at=points.Count;
+                    points.Add(t-across*width);points.Add(t+across*width);
+                    if(prev>=0&&(k==0||rng.Next(4)!=0)){
+                        tris.Add(prev);tris.Add(at);tris.Add(prev+1);
+                        tris.Add(prev+1);tris.Add(at);tris.Add(at+1);
+                    }
+                    prev=at;
+                }
+            }
+        }
+        if(type==0){Line(-.135f,0,.13f,0);Line(.034f,.079f,.13f,0);Line(.034f,-.079f,.13f,0);}
+        if(type==1){Line(-.09f,.102f,.093f,-.1f);Line(.095f,.1f,-.09f,-.1f);}
+        if(type==2){Line(-.112f,.015f,-.037f,-.075f);Line(-.037f,-.075f,.124f,.09f);}
+        var mesh=Keep(new Mesh{name="Chalk mark "+type});
+        mesh.SetVertices(points);mesh.SetTriangles(tris,0);mesh.RecalculateNormals();mesh.RecalculateBounds();
+        return glyph[type]=mesh;
+    }
+    static int WallId(BoxCollider box){
+        unchecked{
+            int h=17;
+            void V(Vector3 v){h=31*h+Mathf.RoundToInt(v.x*1000);h=31*h+Mathf.RoundToInt(v.y*1000);h=31*h+Mathf.RoundToInt(v.z*1000);}
+            V(box.center);V(box.size);return h==0?1:h;
+        }
+    }
+    bool StaticFace(RaycastHit hit,bool stick){
+        if(!(hit.collider is BoxCollider box)||box.attachedRigidbody)return false;
+        var t=box.transform;
+        if(inDepot){
+            if(!t.IsChildOf(depot))return false;
+            string name=t.name;
+            if(name!="Concrete shell / stock"&&name!="02 | garage"&&name!="03 | freight"&&name!="04 | Sump"&&
+               name!="05 | Maintenance"&&name!="06 | relay tunnel"&&name!="09-12 / North yard")return false;
+        }else{
+            if(stick||stream.Inside&&(!activeLeaf||!t.IsChildOf(activeLeaf.transform)))return false;
+            if(!stream.Inside&&!t.name.StartsWith("Collision /",StringComparison.Ordinal))return false;
+        }
+        if(stick)return hit.normal.y>.97f&&!OnPuddle(hit.point)&&box.size.x>.35f&&box.size.z>.35f&&InsideDock(hit.point-Yard);
+        if(Mathf.Abs(hit.normal.y)>.015f||box.size.y<1.35f)return false;
+        var p=t.InverseTransformPoint(hit.point)-box.center;
+        var n=t.InverseTransformDirection(hit.normal);
+        return box.size.y*.5f-Mathf.Abs(p.y)>.15f&&
+            (Mathf.Abs(n.x)>.98f?box.size.z*.5f-Mathf.Abs(p.z):box.size.x*.5f-Mathf.Abs(p.x))>.15f;
+    }
+    bool Locate(TrailSign m,RaycastHit hit,int shape,int turn,int owner){
+        if(!StaticFace(hit,shape==3))return false;
+        var anchor=RoomAnchor;
+        m.room=HereRoom;m.cx=m.room<0?0:stream.Cell.x;m.cz=m.room<0?0:stream.Cell.y;
+        m.surface=WallId((BoxCollider)hit.collider);
+        m.pos=anchor.InverseTransformPoint(hit.point);m.normal=anchor.InverseTransformDirection(hit.normal);
+        m.shape=shape;m.turn=turn;m.owner=owner;m.seconds=shape==3?90:0;m.id=1;
+        return m.Valid();
+    }
+    bool RoomForSign(TrailSign m,bool warn){
+        int count=0;
+        foreach(var s in shift.trail){
+            if((s.room==-2)!=(m.room==-2))continue;
+            if((m.shape==3)==(s.shape==3))count++;
+            if(InRoom(s)&&(s.pos-m.pos).sqrMagnitude<.095f){
+                if(warn)Toast(L("此处已有标记","Too close to another mark"));return false;
+            }
+        }
+        if(count<(m.shape==3?6:32))return true;
+        if(warn)Toast(m.shape==3?L("最多同时点亮 6 支","Six active lights maximum"):L("本层已满，瞄准自己的笔迹按 X 擦掉","Limit 32. Aim and press X to erase yours"));
+        return false;
+    }
+    void AddSign(TrailSign m){
+        foreach(var s in shift.trail)nextSign=Mathf.Max(nextSign,s.id);
+        m.id=++nextSign;shift.trail.Add(m);trailDirty=sendTrail=true;
+    }
+    bool EraseSign(int id,int owner,Vector3 at){
+        for(int i=0;i<shift.trail.Count;i++){
+            var s=shift.trail[i];
+            if(s.id!=id||s.owner!=owner||s.shape==3||!InRoom(s)||(s.pos-at).sqrMagnitude>.032f)continue;
+            shift.trail.RemoveAt(i);trailDirty=sendTrail=true;return true;
+        }
+        return false;
+    }
+    // Views never go into a save or a level transfer ticket.
+    readonly Dictionary<TrailSign,Transform> visibleSigns=new Dictionary<TrailSign,Transform>();
+    readonly List<TrailSign> retire=new List<TrailSign>();
+    void SyncSigns(){
+        trailDirty=false;
+        retire.Clear();
+        foreach(var kv in visibleSigns){
+            if(InRoom(kv.Key)&&shift.trail.Contains(kv.Key)&&kv.Value){
+                if(kv.Key.room<0)continue;
+                var anchor=RoomAnchor;
+                if((kv.Value.position-anchor.TransformPoint(kv.Key.pos)).sqrMagnitude<.0002f&&
+                   Vector3.Dot(kv.Value.forward,anchor.TransformDirection(kv.Key.normal))>.999f)continue;
+            }
+            if(kv.Value){kv.Value.gameObject.SetActive(false);Destroy(kv.Value.gameObject);}
+            retire.Add(kv.Key);
+        }
+        foreach(var m in retire)visibleSigns.Remove(m);
+        foreach(var m in shift.trail){
+            if(!InRoom(m)||visibleSigns.ContainsKey(m))continue;
+            var anchor=RoomAnchor;
+            var origin=anchor.TransformPoint(m.pos);var n=anchor.TransformDirection(m.normal);
+            if(!Physics.Raycast(origin+n*.038f,-n,out var h,.076f,~0,QueryTriggerInteraction.Ignore)||
+               !StaticFace(h,m.shape==3)||WallId((BoxCollider)h.collider)!=m.surface||Vector3.Dot(n,h.normal)<.999f)continue;
+            ToolLibrary();
+            Transform t;
+            if(m.shape==3)t=ToolProp(art,5,h.point,true,true);
+            else{
+                t=Part(art,ChalkShape(m.shape),chalkDust,h.point+n*.007f,Vector3.one);
+                t.rotation=Quaternion.LookRotation(n)*Quaternion.Euler(0,0,90*m.turn);
+                t.GetComponent<MeshRenderer>().shadowCastingMode=ShadowCastingMode.Off;
+            }
+            visibleSigns[m]=t;
+        }
+    }
+    void EndTools(){
+        if(toolGhost)toolGhost.gameObject.SetActive(false);
+        bool marking=toolMode==4;
+        toolMode=-1;wrapping=0;aimed=false;
+        if(marking&&torch)LampPower();
+    }
+    void Preview(RaycastHit hit){
+        ToolLibrary();
+        if(ghostType!=toolMode){
+            if(toolGhost){toolGhost.gameObject.SetActive(false);Destroy(toolGhost.gameObject);}
+            ghostType=toolMode;
+            toolGhost=NodeAt(art,"Tool preview",Vector3.zero);
+            if(toolMode==5)ToolProp(toolGhost,5,Vector3.zero,true,false,true);
+            else ghostFace=Part(toolGhost,ChalkShape(stroke),traceGhost,Vector3.zero,Vector3.one).GetComponent<MeshFilter>();
+            foreach(var mesh in toolGhost.GetComponentsInChildren<MeshRenderer>())mesh.shadowCastingMode=ShadowCastingMode.Off;
+        }
+        if(toolMode==4){
+            ghostFace.sharedMesh=ChalkShape(stroke);
+            toolGhost.SetPositionAndRotation(hit.point+hit.normal*.009f,Quaternion.LookRotation(hit.normal)*Quaternion.Euler(0,0,90*candidate.turn));
+        }else toolGhost.position=hit.point;
+        toolGhost.gameObject.SetActive(true);
+    }
+    void CanOpen(Vector3 point){
+        if(!muted&&railKnock)AudioSource.PlayClipAtPoint(railKnock,point,gait*.86f);
+        if(!PairFollower)Announce(point,10.5f);
+        rummage=.56f;
+    }
+    void WrapTick(float dt,bool interrupt){
+        if(wrapping<=0)return;
+        if(interrupt||Dead||shift.blood<wrapStart||shift.bag[2]==0||drop>0||leaving||red.Inside){
+            wrapping=0;Toast(L("已中断包扎，绷带保留","Stopped / bandage kept"));return;
+        }
+        wrapping=Mathf.Max(0,wrapping-dt);
+        if(wrapping>0)return;
+        shift.bag[2]--;shift.blood=Mathf.Min(100,shift.blood+46);notice=4;
+        HandEvent(1,eye.transform.position);Toast(L("包扎完成","Bandaged"));
+    }
+    void ToolSpent(int k){
+        if(!shift.SpendTool(k))return;
+        rummage=0;notice=3;
+        if(k==5||shift.bag[k]==0)EndTools();
+        if(k==5)Toast(L("荧光棒已点亮   /   90 秒","Light active   /   90s"));
+        else if(shift.bag[4]==0)Toast(L("粉笔用完了","Out of chalk"));
+    }
+    void AgeSigns(float dt){
+        for(int i=shift.trail.Count-1;i>=0;i--){
+            var m=shift.trail[i];
+            if(m.shape!=3)continue;
+            m.seconds-=dt;
+            if(m.seconds<=0){shift.trail.RemoveAt(i);trailDirty=sendTrail=true;}
+        }
+    }
+    void FieldTick(float dt){
+        if(!inDepot){
+            shift.calm=Mathf.Max(0,shift.calm-dt);
+            alertTime=Mathf.Max(0,alertTime-dt);rummage=Mathf.Max(0,rummage-dt);
+        }
+        if(trailDirty)SyncSigns();
+        if(red.Inside||motion.side||drop>0||leaving){EndTools();return;}
+        if(wrapping>0){
+            WrapTick(dt,travelSpeed>.12f||!motion.ground||Input.GetKeyDown(KeyCode.Space));return;
+        }
+        if(bagOpen||Drinking||awaitLoot||packBlock||fade>0)return;
+        bool erase=Input.GetKeyDown(KeyCode.X);
+        if(toolMode<0&&!erase)return;
+        if(toolMode==4){
+            if(Input.mouseScrollDelta.y!=0)stroke=(stroke+(Input.mouseScrollDelta.y>0?1:2))%3;
+            if(stroke==0&&Input.GetKeyDown(KeyCode.Q))headingStep=(headingStep+1)%4;
+        }
+        var view=eye.transform;
+        bool ray=Physics.Raycast(view.position,view.forward,out var h,2.4f,~0,QueryTriggerInteraction.Ignore);
+        if(erase&&ray){
+            var local=RoomAnchor.InverseTransformPoint(h.point);
+            foreach(var m in shift.trail){
+                if(!InRoom(m)||m.shape==3||m.owner!=MySide||(m.pos-local).sqrMagnitude>.032f)continue;
+                if(!PairRequest(7,m.id,4,m.pos))EraseSign(m.id,MySide,m.pos);
+                return;
+            }
+            Toast(L("请瞄准自己留下的笔迹","Aim at one of your own marks"));return;
+        }
+        if(toolMode<0)return;
+        bool click=Input.GetMouseButtonDown(0);
+        aimed=ray&&Locate(candidate,h,toolMode==5?3:stroke,toolMode==4&&stroke==0?headingStep:0,MySide)&&RoomForSign(candidate,click);
+        if(!aimed){if(toolGhost)toolGhost.gameObject.SetActive(false);return;}
+        Preview(h);
+        if(!click||shift.bag[toolMode]<=0)return;
+        if(PairRequest(6,candidate.shape+4*candidate.turn,toolMode,candidate.pos))return;
+        AddSign(candidate);candidate=new TrailSign();ToolSpent(toolMode);aimed=false;
+        if(toolGhost)toolGhost.gameObject.SetActive(false);
+    }
+    void FieldHUD(float w,float h){
+        if(bagOpen)return;
+        if(viewFill&&viewFill.enabled)TextAt(w-275,h-136,231,29,L("录像补光  /  共用电池","FILL / shared cell"),15,Amber,TextAnchor.MiddleRight);
+        if(wrapping>0){
+            TextAt(w/2-240,h-220,480,37,L("正在包扎   /   移动或右键取消","Bandaging   /   Move or RMB to stop"),18,Chalk,TextAnchor.MiddleCenter);
+            Fill(w/2-150,h-178,300,3,Thread);Fill(w/2-150,h-178,300*(1-wrapping/WrapSeconds),3,Brass);
+        }else if(toolMode>=0){
+            Fill(w*.5f-1,h*.5f-1,3,3,aimed?Chalk:Brass);
+            var hint=toolMode==5?L("对准干地   /   左键 点亮     右键 收起","Aim at dry floor   /   Click to light     RMB cancel"):
+                L("白粉笔 ","Chalk ")+(shift.bag[4]*8-shift.chalkSpent)+L("     左键 落笔   滚轮 换符号   Q 转向   X 擦除   右键 收起","    Click draw   Wheel symbol   Q rotate   X erase   RMB cancel");
+            Fill(w*.5f-354,h-219,708,39,new Color(.01f,.01f,.01f,.68f));
+            TextAt(w/2-350,h-218,700,37,hint,17,aimed?Chalk:Brass,TextAnchor.MiddleCenter);
+        }
+    }
+    // Only the authority distributes real Level 1 marks. At most 38 x 39 bytes
+    // and no level-zero coordinates. The first world frame includes the full set.
+    void WriteTrail(System.IO.BinaryWriter w){
+        w.Write(sendTrail);
+        if(!sendTrail)return;
+        int count=0;
+        foreach(var s in shift.trail)if(s.room==-2)count++;
+        w.Write((byte)count);
+        foreach(var s in shift.trail){
+            if(s.room!=-2)continue;
+            w.Write(s.id);w.Write(s.surface);w.Write((byte)s.shape);w.Write((byte)s.turn);w.Write((byte)s.owner);
+            Vec(w,s.pos);Vec(w,s.normal);w.Write(s.seconds);
+        }
+        sendTrail=false;
+    }
+    void ReadTrail(System.IO.BinaryReader b){
+        if(!b.ReadBoolean())return;
+        int count=b.ReadByte();RequirePair(count<=38);
+        var list=new List<TrailSign>(count);int lights=0;
+        for(int i=0;i<count;i++){
+            var s=new TrailSign{room=-2,id=b.ReadInt32(),surface=b.ReadInt32(),shape=b.ReadByte(),turn=b.ReadByte(),
+                owner=b.ReadByte(),pos=Place(b),normal=Place(b),seconds=Scalar(b,0,90)};
+            RequirePair(s.Valid()&&(i==0||list[i-1].id<s.id));
+            if(s.shape==3)lights++;
+            // Reuse unchanged objects so another chalk stroke doesn't rebuild every mesh.
+            foreach(var old in shift.trail)if(old.room==-2&&old.id==s.id&&old.surface==s.surface&&old.pos==s.pos&&old.shape==s.shape&&old.owner==s.owner&&old.turn==s.turn&&old.normal==s.normal){
+                old.seconds=s.seconds;s=old;break;
+            }
+            list.Add(s);
+        }
+        RequirePair(lights<=6&&count-lights<=32);
+        shift.trail.RemoveAll(t=>t.room==-2);shift.trail.AddRange(list);trailDirty=true;
+    }
+    readonly int[] peerBag=new int[6];
+    int peerWear;
+    bool PeerTrail(int op,int item,int kind,Vector3 at){
+        if(!InsideDock(at)||kind<4||kind>5)return false;
+        Vector3 start=Yard+peerGoal+Vector3.up*(peerCrouch?1.08f:1.62f),v=Yard+at-start;
+        if(v.sqrMagnitude>2.95f*2.95f||!Physics.Raycast(start,v.normalized,out var h,v.magnitude+.055f,~0,QueryTriggerInteraction.Ignore)||
+           (h.point-Yard-at).sqrMagnitude>.003f)return false;
+        if(op==7)return kind==4&&StaticFace(h,false)&&EraseSign(item,1-MySide,at);
+        if(peerBag[kind]<=0||item<0||item>15||(item%4==3)!=(kind==5))return false;
+        var s=new TrailSign();
+        if(!Locate(s,h,item%4,item/4,1-MySide)||!RoomForSign(s,false))return false;
+        AddSign(s);return true;
     }
 }

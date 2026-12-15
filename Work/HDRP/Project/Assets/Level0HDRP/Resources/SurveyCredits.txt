@@ -1,0 +1,19 @@
+夜班回声 · 求生道具 / Field supplies
+
+Chalk
+Kroko.blend (https://sketchfab.com/jaromir.ternavskiy)
+https://sketchfab.com/3d-models/chalk-69d8ae1b8bea4f56a0654f5dedf0b7e8
+CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/)
+取单支粉笔，调整比例与朝向，压缩贴图。
+
+Kapur Tulis 3D Scan
+Pert Doherty (https://sketchfab.com/pertdoherty)
+https://sketchfab.com/3d-models/kapur-tulis-3d-scan-c958763757384af2ad2e2d5ba244fed5
+CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/)
+去除桌面、对齐纸盒，减面至 4,400 个三角形，重采样贴图。
+
+Glowstick || Gameready PBR
+ebuchij animeshnik (https://sketchfab.com/Anime-na-ave-mat-v-kanave)
+https://sketchfab.com/3d-models/glowstick-gameready-pbr-554296392d2040f2b82757a73125fe30
+CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/)
+保留外壳与发光芯，调整比例、贴图和游戏内发光材质。
