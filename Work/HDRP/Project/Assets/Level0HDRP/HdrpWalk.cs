@@ -18,10 +18,15 @@ public struct FoldPath
 
     public float Traverse(float x,float z)
     {
-        if(Mathf.Abs(z)<4f){counted=false;detour=false;}
+        // Only the central hall closes a junction. A player who walked
+        // away can reopen it on the next pass, without repeating both laps.
+        if(Mathf.Abs(z)<4f){
+            if(detour)northPasses=2;
+            counted=false;detour=false;
+        }
         if(Mathf.Abs(z-18f)<1.20f)
         {
-            if(detour && x< -3f)detour=false;
+            // Crossing the left edge of the gallery is not a reset.
             if(x<0f || detour)return 0;
             if(!counted)
             {
@@ -43,17 +48,24 @@ public struct FoldPath
 // across the door. The clock belongs to the player, never to the F or V toggle.
 public struct RedRoomClock
 {
-    public const float FullCd=810f, FullRange=20f, OutAt=50f, BlackAt=56f, EndAt=60f;
+    public const float FullCd=810f, FullRange=20f;
     public bool Inside { get; private set; }
     public float Seconds { get; private set; }
+    int reserve, visited;
+    public int Ending {get; private set;}
+    public float EndAt => 75+Math.Max(0,reserve-visited);
+    public float OutAt => 48+(EndAt-75)*.8f;
+    public float BlackAt => EndAt-9-Ending;
     public bool Blind => Inside && Seconds>=BlackAt;
     public bool Dead => Inside && Seconds>=EndAt;
-    public float Power => (float)Math.Pow(Math.Max(0f,1f-Seconds/OutAt),1.38);
+    public float Power => 1-Ease(9,OutAt);
     public float Candela => FullCd*Power;
-    public float Reach => 1f+(FullRange-1f)*Math.Max(0f,1f-Seconds/OutAt);
-    public float Darkness => Ease(10,BlackAt);
-    public float Voices => !Inside || Blind ? 0f : Ease(0,BlackAt);
-    public float Chorus => !Inside || Blind ? 0f : Ease(16,BlackAt);
+    public float Reach => 1f+(FullRange-1f)*Power;
+    // Leave the space readable while the player explores. The last few
+    // seconds of sight belong to the room lights, not the flashlight.
+    public float Darkness => .28f*Ease(16,OutAt)+.72f*Ease(OutAt,BlackAt);
+    public float Voices => !Inside || Blind ? 0f : Ease(9,BlackAt-4);
+    public float Chorus => !Inside || Blind ? 0f : Ease(23,BlackAt-2);
     float Ease(float lo,float hi)
     {
         float q=Math.Max(0f,Math.Min(1f,(Seconds-lo)/(hi-lo)));
@@ -62,12 +74,44 @@ public struct RedRoomClock
     public bool Enter(bool branch,float x,float z)
     {
         if(Inside || !branch || x<= -4.8f || x>=9.6f || z<21.75f || z>30)return false;
-        Inside=true;return true;
+        Inside=true;SetDread(100,0);return true;
+    }
+    public void SetDread(double points,int salt){
+        if(!Inside||Seconds>0)return;
+        reserve=(int)(Math.Max(0,Math.Min(100,points))*.1)+(int)((uint)salt%6);
+        Ending=(int)((uint)salt%3);
+    }
+    // Each discovery advances the sequence once, never extends it or
+    // bypasses the last stages. Endpoints freeze before light loss.
+    public void Discover(bool loop,bool deep){
+        if(!Inside||Seconds>=45)return;
+        if(loop)visited|=1;
+        if(deep)visited|=2;
     }
     public void Tick(float seconds,bool paused)
     {
         if(Inside && !paused && !Dead && seconds>0)
             Seconds=Math.Min(EndAt,Seconds+seconds);
+    }
+}
+
+// The left-hand return run contains two identical 4.8 m bays. Fold only
+// northbound and at most twice. Looking around or backing up is safe.
+public struct RedPassage {
+    public int Turns { get; private set; }
+    public bool Deep { get; private set; }
+    public bool Exposed { get; private set; }
+    public bool Shortcut { get; private set; }
+    public float Advance(float x,float oldZ,float z,float t){
+        if(z>=11.6f)Deep=true;
+        if(z>13.85f&&x>4.8f&&x<9.4f)Exposed=true;
+        if(t>=36||Deep||Turns>0)Shortcut=true;
+        if(x>=-2.52f||oldZ>=9.6f||z<9.6f||Turns>=2||t>=55)return 0;
+        if(Turns==0||t>=24){
+            Turns++;Shortcut=true;
+            return -4.8f;
+        }
+        return 0;
     }
 }
 
@@ -192,6 +236,14 @@ public sealed class EndlessHall
     static bool Core(Vector3 p,float extent)=>Mathf.Abs(p.x-Stage.x)<extent&&Mathf.Abs(p.z-Stage.z)<extent;
     readonly uint seed;
     readonly int worldKey;
+    // One central fault, one lateral fault. The saved world key is their only seed.
+    public int ExitPair {
+        get {
+            uint h=Mix(seed^0xA53151D3u);
+            int inner=(int)(h&3);if(inner==3)inner=5;
+            return (1<<inner)|(1<<((h&4)==0?3:4));
+        }
+    }
     // Only changed addresses need storage. Evict oldest anomalies back to the
     // deterministic base map after 256 distinct altered rooms, not every step.
     readonly Dictionary<Vector2Int,int> altered=new Dictionary<Vector2Int,int>();
@@ -484,7 +536,7 @@ public sealed partial class HdrpWalk : MonoBehaviour
     readonly List<Vector3> failed=new List<Vector3>();
     bool pinSan;
     float notice=5f;
-    bool Dead => sanity.Lost || red.Dead;
+    bool Dead => red.Inside?red.Dead:sanity.Lost;
     AudioSource nearVoice,distantVoice;
     bool wantsTorch,restarting;
     float voiceLevel;
@@ -791,6 +843,9 @@ public sealed partial class HdrpWalk : MonoBehaviour
         float target=motion.side?1:shouldered?.26f:0;
         motion.lean=Mathf.MoveTowards(motion.lean,target,dt*4);
         travelSpeed=moved.magnitude/dt;
+        forwardIntent=input.z>.2f&&!motion.side&&!startedSide&&!motion.blocked;
+        rushing=fast&&forwardIntent;
+        approachSpeed=forwardIntent?Mathf.Max(0,-moved.z/dt):0;
         fast=fast&&travelSpeed>.1f;
         Exert(dt,fast,takeoff,travelSpeed>.1f);
         HeadPose();SideSound(dt,moved.magnitude);
@@ -1143,16 +1198,11 @@ public sealed partial class HdrpWalk : MonoBehaviour
         if(paused&&Input.GetKeyDown(KeyCode.M))SetSessionMute(!muted);
         return paused;
     }
-    static void ReleaseVoice(ref AudioSource v)
-    {
-        if(v){v.Stop();Destroy(v);}
-        v=null;
-    }
     void MoveObserver(Bookmark state)
     {
         body.enabled=false;
         seal.SetActive(false);
-        ReleaseVoice(ref nearVoice);ReleaseVoice(ref distantVoice);
+        LeaveCrimson();
         foot.Stop();bed.Stop();local.Stop();
         transform.SetPositionAndRotation(state.position,state.facing);
         pitch=state.pitch;eye.transform.localRotation=Quaternion.Euler(pitch,0,0);
@@ -1162,6 +1212,7 @@ public sealed partial class HdrpWalk : MonoBehaviour
         FitPosture(state.bodyHeight>0?state.bodyHeight:Stand,motion.side?SideR:NormalR);
         HeadPose();fabric.Stop();breathing.Stop();fabric.volume=breathing.volume=0;
         red=default;path=state.route;sanity=state.sanity;stride=state.stride;
+        ResetTrace();shownPass=-1;
         RefreshHallLight();
         recording=state.recording;elapsed=state.tapeTime;tape.weight=recording?1:0;
         monitor=state.stats;pinSan=state.pin;wantsTorch=state.torch;LampPower();
@@ -1384,7 +1435,7 @@ public sealed partial class HdrpWalk : MonoBehaviour
 
     void CrossSeam()
     {
-        if(motion.side||inDepot)return;
+        if(motion.side||inDepot||red.Inside)return;
         Vector3 point=transform.position;
         if(stream.Cross(point,sanity.Points,out var socket))
         {
@@ -1467,19 +1518,18 @@ public sealed partial class HdrpWalk : MonoBehaviour
         local.panStereo=Mathf.Lerp(local.panStereo,pan,k);
     }
 
-    AudioSource RedHallucinations(float offset,float pitchFactor)
+    void RedHallucinations(AudioSource s,float offset,float pitchFactor)
     {
-        var s=gameObject.AddComponent<AudioSource>();
-        s.playOnAwake=false;s.loop=false;s.spatialBlend=0;s.volume=0;
-        s.clip=whispers;s.pitch=pitchFactor;s.time=offset;s.Play();
-        return s;
+        s.playOnAwake=false;s.loop=true;s.volume=0;s.spatialBlend=1;
+        s.clip=whispers;s.pitch=pitchFactor;
+        if(whispers){s.time=Mathf.Min(offset,whispers.length*.72f);s.Play();}
     }
 
     void LampPower()
     {
         torch.intensity=red.Candela;
         torch.range=red.Reach;
-        torch.enabled=wantsTorch && (!inDepot||shift.battery>0)&&!bagOpen&&red.Seconds<RedRoomClock.OutAt;
+        torch.enabled=wantsTorch && (!inDepot||shift.battery>0)&&!bagOpen&&red.Seconds<red.OutAt;
     }
 
     void StepRed(float dt)
@@ -1489,12 +1539,12 @@ public sealed partial class HdrpWalk : MonoBehaviour
         {
             seal.SetActive(true);
             Physics.SyncTransforms();
-            nearVoice=RedHallucinations(1.4f,.97f);
-            distantVoice=RedHallucinations(24.1f,.81f);
+            EnterCrimson();
         }
         if(!red.Inside)return;
         bool wasBlind=red.Blind;
-        red.Tick(dt,paused);
+        float before=red.Seconds;
+        red.Tick(dt,paused);RedPulse(before);
         if(!wasBlind)LampPower();
         if(red.Blind)
         {
@@ -1510,8 +1560,7 @@ public sealed partial class HdrpWalk : MonoBehaviour
         float gain=muted?0:voiceLevel;
         nearVoice.volume=gain*.42f*red.Voices;
         distantVoice.volume=gain*.23f*red.Chorus;
-        nearVoice.panStereo=.68f*Mathf.Sin(red.Seconds*.41f+.3f);
-        distantVoice.panStereo=.58f*Mathf.Cos(red.Seconds*.25f);
+        // Distance and panning now follow the two moving 3D sources.
     }
 
     bool InUnlitBay(Vector3 position)
@@ -1533,7 +1582,15 @@ public sealed partial class HdrpWalk : MonoBehaviour
         Sanity.Zone area=inDepot?Sanity.Zone.Depot:stream.Inside?stream.Region(pos,InUnlitBay(pos)):
             Sanity.Region(pos.x,pos.z,!red.Inside && InUnlitBay(pos),red.Inside);
         double prior=sanity.Points;
-        sanity.Tick(area,Sheltered?0:inDepot&&shift.calm>0?dt*.32f:dt,paused);
+        if(red.Inside){
+            // At the old fixed drain (80/min), even 100 SAN always expired at
+            // 75 s. Synchronise the remaining points with the actual ending.
+            sanity.Tick(area,0,paused);
+            if(!paused&&dt>0){
+                double left=Math.Max(0,red.EndAt-red.Seconds);
+                sanity.SetPoints(sanity.Points*left/(left+dt));
+            }
+        }else sanity.Tick(area,Sheltered?0:inDepot&&shift.calm>0?dt*.32f:dt,paused);
         notice=Mathf.Max(0,notice-dt);
         if((prior>50 && sanity.Points<=50) || (prior>25 && sanity.Points<=25) ||
            (prior>10 && sanity.Points<=10))notice=5;
@@ -1544,6 +1601,7 @@ public sealed partial class HdrpWalk : MonoBehaviour
             DiscardEntry();
             if(nearVoice)nearVoice.Stop();
             if(distantVoice)distantVoice.Stop();
+            if(redBoot){redBoot.Stop();redDrag.Stop();}
             bed.Stop();local.Stop();foot.Stop();fabric.Stop();breathing.Stop();
             if(bagOpen)BagView(false);
             monitor=false;recording=false;
@@ -1724,7 +1782,7 @@ public sealed partial class HdrpWalk : MonoBehaviour
 
     void SetSessionMute(bool silent)
     {
-        muted=silent;
+        muted=silent;CrimsonMute(silent);
         // Stop ringing one-shots immediately, without overriding any user slider.
         foreach(var source in GetComponentsInChildren<AudioSource>(true))source.mute=silent;
         if(foot)foot.mute=silent;
@@ -1740,6 +1798,7 @@ public sealed partial class HdrpWalk : MonoBehaviour
     }
     void SetPause(bool open)
     {
+        if(open){hold=scuff=0;forwardIntent=rushing=false;}
         if(paused && !open)Save();
         paused=open;AudioListener.pause=paused;
         SetPointer(open||bagOpen);
@@ -1827,7 +1886,7 @@ public sealed partial class HdrpWalk : MonoBehaviour
         {
             stride=0;
             clothSnap=landed?1:running?.86f:.39f;
-            ShadowFootfall(running);
+            if(red.Inside)CrimsonStep();else ShadowFootfall(running);
             if(inDepot){
                 SecondStep();
                 bool splash=OnPuddle(transform.position);
@@ -1837,9 +1896,9 @@ public sealed partial class HdrpWalk : MonoBehaviour
             if(!muted && (inDepot||steps.Length>0))
             {
                 Vector3 p=transform.position;
-                bool wet=inDepot?OnPuddle(p):stream.Inside?stream.Wet(p):Sanity.WetCarpet(p.x,p.z);
+                bool wet=red.Inside?RedWet(p):inDepot?OnPuddle(p):stream.Inside?stream.Wet(p):Sanity.WetCarpet(p.x,p.z);
                 AudioClip strike;
-                if(inDepot){
+                if(inDepot||red.Inside){
                     strike=Sole(wet);
                     foot.pitch=(float)(.975+bootNoise.NextDouble()*.05);
                     // Ripple timing is independent from the sound setting.
@@ -2573,7 +2632,10 @@ public sealed partial class HdrpWalk : MonoBehaviour
         if(!paused&&!Dead&&!bagOpen&&!red.Blind)JourneyHUD(w,h);
         ShiftHUD(w,h);
         ObjectiveHUD(w,h);
-        if(red.Darkness>0)Fill(-1,-1,w+2,h+2,new Color(0,0,0,red.Darkness));
+        if(red.Inside){
+            float veil=Mathf.Max(red.Darkness,Ease01(redBlink/.12f));
+            if(veil>0)Fill(-1,-1,w+2,h+2,new Color(0,0,0,veil));
+        }
         if(paused && overlay!=Overlay.Pause)
         {
             if(overlay==Overlay.Console)CommandPanel(w,h);else PracticeMenu(w,h);
@@ -3152,7 +3214,7 @@ public sealed partial class HdrpWalk
         }
         if(inDepot||!Application.isPlaying)BuildDepot();
         else MakeProps();
-        localGlow=Lamp(art,P(3.94f,1.1f,-9.53f),0,3.1f,false,RGB(.54f,.72f,1));
+        localGlow=Lamp(art,P(3.94f,1.1f,-9.53f),0,3.1f,false,RGB(.91f,.76f,.52f));
         localGlow.enabled=false;
         echoFoot=Channel("Following",10);rail=Channel("Service knock",18);
         rail.transform.position=Yard+P(-5.2f,3.6f,-2);
@@ -3169,7 +3231,7 @@ public sealed partial class HdrpWalk
         if(inDepot||!Application.isPlaying)BuildNight();
         if(!inDepot)ChangeResidue();
         if(inDepot)ShowWorld();
-        Caption(L("按 V 看信号条，转向信号增强处","V   Trace signal"),7);
+        Caption(L("V 查看干扰  /  留意潮痕和墙里的声音","V: check interference. Follow damp marks and drips."),7);
     }
     AudioSource Channel(string title,float distance)
     {
@@ -3191,7 +3253,7 @@ public sealed partial class HdrpWalk
     {
         if(depot)depot.gameObject.SetActive(inDepot);
         if(homeArt)homeArt.gameObject.SetActive(!inDepot&&!stream.Inside);
-        GatePower(false);localGlow.intensity=0;
+        ResetTrace();localGlow.intensity=0;
         eye.farClipPlane=inDepot?136:homeFar;if(dockFog)dockFog.weight=inDepot?1:0;
         impact=0;ResetBottle();
         usingSeam=false;panelKey=false;hold=clockDeck=0;ironAt=8;
@@ -3252,21 +3314,21 @@ public sealed partial class HdrpWalk
                 rail.pitch=.53f;rail.PlayOneShot(railKnock,hum*.51f);
             }
         }
-        else TickMirage(dt);
+        else {TickMirage(dt);EchoPass();}
         bool hall=!stream.Inside&&!inDepot&&!red.Inside&&!path.InSpur;
         if(hall)FindCrossing();
         bool vision=hall&&recording;
         if(red.Inside&&captionTime>0)captionTime=0;
         TuneWindow(vision,dt);
         Arrive(dt);
-        if(Drinking){usingSeam=true;Sip(dt);return;}
+        if(Drinking){hold=scuff=0;usingSeam=true;Sip(dt);return;}
         usingSeam=false;
         bool pressed=use&&!panelKey;panelKey=use;
-        if(red.Inside||motion.side||Dead||!motion.ground||fade>0){hold=0;return;}
-        if(bagOpen){hold=0;usingSeam=true;return;}
-        if(ClueFocus(pressed))return;
-        if(LootFocus(pressed)){hold=0;usingSeam=true;return;}
-        if(UsePanel(pressed))return;
+        if(red.Inside||motion.side||Dead||!motion.ground||fade>0){hold=scuff=0;return;}
+        if(bagOpen){hold=scuff=0;usingSeam=true;return;}
+        if(ClueFocus(pressed)){hold=scuff=0;return;}
+        if(LootFocus(pressed)){hold=scuff=0;usingSeam=true;return;}
+        if(UsePanel(pressed)){scuff=0;return;}
         if(inDepot&&!drank&&Aligned(Supply,2.04f))
         {
             usingSeam=true;hold=0;
@@ -3282,15 +3344,14 @@ public sealed partial class HdrpWalk
             }
             return;
         }
-        if((hall||inDepot)&&Aligned(inDepot?Shutter:cuts[nearCut],2.25f)&&actionHint==null)
-        {
+        if(hall&&actionHint==null){TouchPaper(dt,use);return;}
+        scuff=0;
+        if(inDepot&&Aligned(Shutter,2.25f)&&actionHint==null){
             usingSeam=true;
-            if(inDepot&&pairRun){hold=0;actionHint=L("双人模式无法返回 Level 0","No return during co-op");return;}
-            if(!inDepot&&!recording){actionHint=L("墙里有水滴声   /   按 V 查看","Listen through the wall  /  V");hold=0;return;}
+            if(pairRun){hold=0;actionHint=L("双人模式无法返回 Level 0","No return during co-op");return;}
             hold=use?Mathf.Clamp01(hold+dt/1.35f):0;
-            actionHint=inDepot?L("按住 E  反向切出到 Level 0","Hold E   Return to Level 0"):
-                               L("按住 E  穿过墙面","Hold E   Pass through");
-            if(hold>=1)ToDeck();
+            actionHint=L("按住 E  反向切出到 Level 0","Hold E   Return to Level 0");
+            if(hold>=1){crossing=Slip.None;ToDeck();}
         }
         else hold=0;
     }
@@ -3301,7 +3362,7 @@ public sealed partial class HdrpWalk
             Fill(w*.5f-312,98,624,43,new Color(.016f,.021f,.022f,.79f));
             TextAt(w*.5f-307,99,614,40,caption,19,Color.white,TextAnchor.MiddleCenter);
         }
-        if(hold>0)
+        if(inDepot&&hold>0)
         {
             Fill(w*.5f-160,h-115,320,4,Color.black);
             Fill(w*.5f-160,h-115,320*hold,4,Amber);
@@ -3601,7 +3662,7 @@ public sealed partial class HdrpWalk
         Require(Aligned(Seam,2.25f),"access from lobby");
         Sim(80,true);Require(!inDepot,"camera lock");recording=true;Sim(30,true);Sim(2,false);
         Require(!inDepot&&hold==0&&preview.gameObject.activeSelf,"release cancels");
-        Require(membrane.GetTexture("_Bay")!=null,"plate");
+        Require(membrane&&preview.localScale.x<.15f,"hairline only");
 
         Pose(P(3.9f,.04f,-8.73f),180);
         sanity.SetPoints(52);Sim(68,true);
@@ -3649,63 +3710,160 @@ public sealed partial class HdrpWalk
 
 public sealed partial class HdrpWalk
 {
-    // Reproject an offline plate through the existing animated aperture.
+    // The recorder sees a small fault in the paper, never the destination.
     Material membrane;
     float fieldStrength,phaseTime,impact,drinkTime;
     Shader optic;
     AudioClip drip,twist,swallow;
     AudioSource leak;
     static float Ease01(float t)=>Mathf.SmoothStep(0,1,Mathf.Clamp01(t));
-    void MakeWindow()
-    {
+    float signalTarget,signalClock,scuff,approachSpeed;
+    bool forwardIntent,rushing,clearPaper;
+    readonly Transform[] wicks=new Transform[6];
+    int lastMask=-1;
+    int LiveMask=>practice||!Application.isPlaying?63:stream.ExitPair;
+    void MakeWindow(){
         optic=Resources.Load<Shader>("Slit");
-        if(!optic||!optic.isSupported)throw new Exception("Afterimage HDRP shader missing or unsupported");
-        membrane=Keep(new Material(optic));
-        membrane.SetTexture("_Bay",Resources.Load<Texture2D>("Return"));
-        preview=NodeAt(art,"Signal tear",Seam);
-        const float a=.898f,h=1.145f;
-        var m=Keep(new Mesh{name="Optical aperture"});
-        m.vertices=new[]{P(a,-h,0),P(a,h,0),P(-a,h,0),P(-a,-h,0)};
-        m.uv=new[]{Vector2.zero,Vector2.up,Vector2.one,Vector2.right};m.triangles=new[]{0,1,2,0,2,3};
-        m.RecalculateNormals();m.RecalculateBounds();
-        var view=Part(preview,m,membrane,Vector3.zero,Vector3.one);
-        view.GetComponent<Renderer>().shadowCastingMode=ShadowCastingMode.Off;
+        membrane=Film("Emulsion / damaged register",1,2988);
+        membrane.SetFloat("_Seed",3.47f);membrane.SetFloat("_Amount",.7f);
+        preview=FilmPlane(art,membrane,Seam,P(.045f,1.19f,1),"Paper / split seam");
         preview.gameObject.SetActive(false);
         if(tape&&tape.sharedProfile&&tape.profile.TryGet<ChromaticAberration>(out var fringe))
             fringe.intensity.Override(.065f);
-        leak=Channel("Pipe behind wallpaper",9);leak.transform.position=Seam;
+        leak=Channel("Pipe behind wallpaper",8);
         drip=Sound(0);twist=Sound(1);swallow=Sound(2);
         leak.clip=drip;leak.volume=0;leak.loop=true;
+        for(int i=0;i<cuts.Length;i++){
+            var root=wicks[i]=NodeAt(homeArt,"Wicking under skirting",cuts[i]+P(0,-1.18f,0));
+            var dye=Keep(new Material(Resources.Load<Shader>("DockWater")){name="Damp / capillary",renderQueue=2973});
+            dye.SetFloat("_Mode",4);dye.SetFloat("_Seed",1.42f+i*.374f);
+            for(int j=0;j<3;j++){
+                var mark=FilmPlane(root,dye,P(.12f*Mathf.Sin(i+j*2),.004f+j*.0008f,.31f+j*.48f),
+                    P(.97f-j*.21f,1.27f-j*.18f,1),"Dark pile");
+                mark.localRotation=Quaternion.Euler(90,(i%2==0?-1:1)*(j*11+3),0);
+            }
+            Scores(root,P(.08f,1.03f,.007f),.43f,173+i);
+            var salt=Film("Salt at skirting",1,2976);
+            salt.SetFloat("_Seed",17+i);salt.SetFloat("_Amount",.57f);salt.SetFloat("_Seconds",.04f);
+            FilmPlane(root,salt,P(-.035f,.37f,.008f),P(.55f,.81f,1),"Tide line");
+            root.gameObject.SetActive(false);
+        }
+        BuildRepetition();
     }
-    void GatePower(bool on)
-    {
+    void GatePower(bool on){
         if(!preview)return;
         if(preview.gameObject.activeSelf!=on)preview.gameObject.SetActive(on);
-        localGlow.enabled=on;
-        if(!on&&leak.isPlaying)leak.Stop();
+        if(!on){localGlow.enabled=false;if(leak.isPlaying)leak.Stop();}
     }
-    void TuneWindow(bool vision,float dt)
-    {
+    void ResetTrace(){
+        hold=fieldStrength=signalTarget=signalClock=scuff=approachSpeed=0;
+        clearPaper=forwardIntent=rushing=false;lastMask=-1;
+        GatePower(false);
+    }
+    // Two samples per sweep, not a continuous compass. An obstruction weakens
+    // reception; interference from dry sites never imitates a close wet wall.
+    bool PaperSight(int i){
+        var from=eye.transform.position;var d=cuts[i]-from;
+        int count=Physics.RaycastNonAlloc(from,d.normalized,sight,Mathf.Max(.001f,d.magnitude-.07f),~0,QueryTriggerInteraction.Ignore);
+        if(count==sight.Length)return false;
+        for(int k=0;k<count;k++)if(sight[k].collider!=body&&!sight[k].transform.IsChildOf(transform))return false;
+        return true;
+    }
+    void FindCrossing(){
+        int mask=LiveMask;
+        if(lastMask!=mask){
+            for(int i=0;i<cuts.Length;i++)wicks[i].gameObject.SetActive((mask&(1<<i))!=0);
+            lastMask=mask;signalClock=0;
+        }
+        var e=eye.transform;float best=float.PositiveInfinity;int which=0;
+        for(int i=0;i<cuts.Length;i++){
+            if((mask&(1<<i))==0)continue;
+            var v=e.position-cuts[i];float d=v.magnitude;
+            float cost=d+(v.z<.05f?10:0);
+            if(cost<best){best=cost;which=i;}
+        }
+        if(which!=nearCut){hold=scuff=signalClock=0;nearCut=which;}
+        preview.position=cuts[which]+P(.01f,-.07f,.014f);
+        leak.transform.position=cuts[which]+Vector3.forward*.05f;
+        localGlow.transform.position=cuts[which]+P(.04f,-.48f,.55f);
+    }
+    void TuneWindow(bool vision,float dt){
         if(inDepot){fieldStrength=0;return;}
         phaseTime+=dt;
-        var e=eye.transform;var rel=e.position-cuts[nearCut];
-        float dist=rel.magnitude;
+        if(stream.Inside||red.Inside||path.InSpur){
+            GatePower(false);hold=scuff=fieldStrength=signalClock=signalTarget=0;clearPaper=false;return;
+        }
+        var e=eye.transform;
+        var rel=e.position-cuts[nearCut];float dist=rel.magnitude;
         float aim=Vector3.Dot(e.forward,-rel.normalized);
-        fieldStrength=vision?Mathf.Clamp01((1-dist/39)*(.31f+.69f*Ease01((aim+.7f)/1.7f))):0;
-        bool on=vision&&rel.z>.085f&&aim>.14f&&dist<7.65f&&
-            !Physics.Linecast(cuts[nearCut]+Vector3.forward*.025f,e.position-rel.normalized*.35f,~0,QueryTriggerInteraction.Ignore);
-        GatePower(on);
-        if(!on)return;
-        float crop=Mathf.Lerp(.81f,.99f,Mathf.Clamp01(dist/6.6f));
-        membrane.SetTextureScale("_Bay",new Vector2(crop,crop));
-        membrane.SetTextureOffset("_Bay",new Vector2(.5f-.5f*crop+Mathf.Clamp(rel.x*.052f,-.075f,.075f),.5f-.5f*crop+Mathf.Clamp(rel.y*.035f,-.04f,.04f)));
-        float slit=Ease01((6.6f-dist)*.18f);
-        membrane.SetFloat("_Open",Mathf.Clamp01(.015f+.88f*slit+.31f*hold));
-        membrane.SetFloat("_Beat",phaseTime);
-        localGlow.intensity=(.88f+14*slit+23*hold)*(1+.089f*Mathf.Sin(phaseTime*7));
-        if(!leak.isPlaying&&Application.isPlaying)leak.Play();
-        leak.volume=muted?0:hum*(.22f+.58f*slit);
+        clearPaper=rel.z>.045f&&dist<3.6f&&PaperSight(nearCut);
+        if(!vision){fieldStrength=signalTarget=signalClock=0;}
+        else{
+            if((signalClock-=dt)<=0){
+                signalClock=.19f;
+                float best=0;
+                for(int i=0;i<cuts.Length;i++){
+                    var r=e.position-cuts[i];float d=r.magnitude;
+                    float range=13.5f+(i*7%5);
+                    if(d>=range)continue;
+                    float n=Mathf.Sin(phaseTime*2.1f+i*4.2f);
+                    if((LiveMask&(1<<i))==0){
+                        best=Mathf.Max(best,.27f*Ease01(1-d/6.4f)*(.83f+.17f*n));continue;
+                    }
+                    bool visible=i==nearCut&&d<3.6f?clearPaper:r.z>.045f&&PaperSight(i);
+                    float strength=(1-Ease01((d-.75f)/(range-.75f)))*(visible?1:.28f);
+                    strength*=.61f+.39f*Ease01(1-d/6.5f);
+                    float angle=Vector3.Dot(e.forward,-r.normalized);
+                    strength*=.68f+.32f*Ease01((angle+.43f)/1.27f);
+                    strength*=.88f+.085f*n+.035f*Mathf.Sin(phaseTime*5.6f);
+                    if(visible&&d<2.15f&&angle>.48f)strength=Mathf.Max(strength,.92f);
+                    best=Mathf.Max(best,strength);
+                }
+                signalTarget=Mathf.Round(best*14f)/14f;
+            }
+            fieldStrength=Mathf.Lerp(fieldStrength,signalTarget,1-Mathf.Exp(-dt*5.1f));
+        }
+        bool close=clearPaper&&aim>.12f&&dist<2.75f;
+        bool visibleSplit=close&&(vision||hold>.13f);
+        if(preview.gameObject.activeSelf!=visibleSplit)preview.gameObject.SetActive(visibleSplit);
+        if(visibleSplit){
+            float pulse=.5f+.5f*Mathf.Sin(phaseTime*5+nearCut);
+            preview.localScale=P(.034f+.013f*pulse+.082f*hold,1.21f+.34f*hold,1);
+            membrane.SetFloat("_Amount",.58f+.12f*pulse+.29f*hold);
+        }
+        localGlow.enabled=close&&hold>.14f;
+        if(localGlow.enabled)localGlow.intensity=hold*2.6f;
+        if(clearPaper&&!muted){
+            if(!leak.isPlaying&&Application.isPlaying)leak.Play();
+            leak.volume=hum*(.09f+.59f*Ease01(1-dist/3.6f));
+        }else if(leak.isPlaying)leak.Stop();
     }
+    enum Slip { None,Press,Stumble,Fold }
+    Slip crossing;
+    void TouchPaper(float dt,bool use){
+        var offset=transform.position-cuts[nearCut];
+        bool toward=forwardIntent&&transform.forward.z<-.68f;
+        bool faced=clearPaper&&Mathf.Abs(offset.x)<.75f&&offset.z>.04f&&offset.z<1.78f;
+        // Retain deliberate REC + E as an alternative for accessibility.
+        bool key=clearPaper&&recording&&use&&Aligned(cuts[nearCut],1.81f);
+        bool moving=faced&&toward&&body.height>=Stand-.06f&&approachSpeed>.65f;
+        bool push=faced&&toward&&offset.z<.79f;
+        if(!faced&&!key){hold=scuff=0;return;}
+        usingSeam=true;
+        if(moving&&rushing&&approachSpeed>2.9f&&offset.z<=1.15f){
+            crossing=Slip.Stumble;ToDeck();return;
+        }
+        // The outer wings fold after a short, uninterrupted approach. No key,
+        // lens or random timeout. Merely standing there or strafing is safe.
+        if(moving&&!use&&(nearCut==3||nearCut==4)){
+            scuff+=approachSpeed*dt;
+            if(scuff>.35f&&offset.z<1.02f){crossing=Slip.Fold;ToDeck();return;}
+        }else scuff=0;
+        if(!key&&!push){hold=0;return;}
+        hold=Mathf.Clamp01(hold+dt/(push?1.05f:1.35f));
+        if(hold>=1){crossing=Slip.Press;ToDeck();}
+    }
+
     AudioClip Sound(int id)
     {
         int rate=32000;
@@ -3947,21 +4105,6 @@ public sealed partial class HdrpWalk
         return ReturnPoint(0);
     }
     int nearCut;
-    void FindCrossing(){
-        int which=0;float cost=float.PositiveInfinity;
-        var e=eye.transform;
-        for(int i=0;i<cuts.Length;i++){
-            Vector3 v=e.position-cuts[i];
-            float r=v.magnitude;
-            if(v.z<.06f)r+=15;
-            else if(r<9&&Physics.Linecast(cuts[i]+Vector3.forward*.025f,e.position-v.normalized*.35f,~0,QueryTriggerInteraction.Ignore))r+=10;
-            if(r<cost){which=i;cost=r;}
-        }
-        if(which!=nearCut)hold=0;
-        nearCut=which;
-        preview.position=leak.transform.position=cuts[which];
-        localGlow.transform.position=cuts[which]+P(.04f,-.08f,.63f);
-    }
     void Clues(){
         for(int i=1;i<cuts.Length;i++){
             Vector3 c=cuts[i]-Vector3.forward*.0117f;
@@ -6832,6 +6975,7 @@ public sealed partial class HdrpWalk {
     Material Emitter=>reelLamp?reelLamp:GameObject.Find("Prismatic diffuser").GetComponent<Renderer>().sharedMaterial;
     enum Journey { Cross, Test, Back, Recover }
     sealed class Ticket {
+        public bool folded;
         public Journey job;
         public int id,request,san,tab;
         public bool practice,quiet,oldDeck,oldSip,oldOff,drank,off,coordinates;
@@ -6879,7 +7023,7 @@ public sealed partial class HdrpWalk {
     void Send(Journey job,bool deck,int id=0,int request=-1){
         if(leaving)return;
         var current=Here();
-        arriving=new Ticket{job=job,id=id,request=request,tab=mapPage,san=testSAN,coordinates=coordinates,quiet=muted,
+        arriving=new Ticket{job=job,id=id,request=request,folded=job==Journey.Cross&&crossing==Slip.Fold,tab=mapPage,san=testSAN,coordinates=coordinates,quiet=muted,
             current=current,home=homePoint,off=serviceOff,drank=drank,notes=kit?.CopyNotes(),state=shift,
             practice=practice||job==Journey.Test,original=practice?bookmark:current,oldDeck=practice?keepDeck:inDepot,
             oldSip=practice?keepDrank:drank,oldOff=practice?restoreService:serviceOff,
@@ -6916,6 +7060,7 @@ public sealed partial class HdrpWalk {
             stats=b.stats,bodyHeight=Stand,route=b.route,sectors=stream,sanity=b.sanity};
         saved.sanity.Tick(inDepot?Sanity.Zone.Depot:Sanity.Zone.Hall,0,false);
         MoveObserver(saved);notice=5;
+        crossing=t.folded?Slip.Fold:Slip.None;
         focal=eye.fieldOfView;land=.001f;LandShot(0);
         if(LanPair.Active){Caption(L("LEVEL 1   /   已进入共享仓库","LEVEL 1  /  Shared warehouse"),3);return;}
         if(!practice){
@@ -6943,19 +7088,29 @@ public sealed partial class HdrpWalk {
         float dt=Mathf.Min(.045f,Time.unscaledDeltaTime);
         if(land>0){LandShot(dt);return true;}
         if(drop<=0)return false;
+        if(crossing==Slip.Fold){FoldShot(dt);return true;}
         float old=drop;drop+=dt;
         float slip=Ease01(drop/.32f),fall=Ease01((drop-.18f)/.76f);
         var head=eye.transform;
         head.localPosition=takeEye+P(.056f*fall,.063f*slip-1.08f*fall*fall,.051f*slip);
         head.localRotation=takeLook*Quaternion.Euler(-6*slip+59*fall,4*fall,(inDepot?1:-1)*(6*slip+23*fall*fall));
         eye.fieldOfView=focal+13*fall;
-        if(membrane)membrane.SetFloat("_Beat",phaseTime+drop);
+        if(membrane)membrane.SetFloat("_Seconds",phaseTime+drop);
         if(old<.55f&&drop>=.55f&&!muted&&staticBurst)staticBurst.PlayOneShot(staticBurst.clip,.56f*hum);
         if(drop>=1.04f)Send(Journey.Cross,!inDepot,nearCut);
         return true;
     }
     void LandShot(float dt){
         float prev=land;land+=dt;
+        if(crossing==Slip.Fold){
+            float sway=1-Ease01(land/.78f);
+            eye.transform.localPosition=P(.03f*sway,1.62f-.052f*sway,0);
+            eye.transform.localRotation=Quaternion.Euler(4*sway,0,-2*sway);
+            eye.fieldOfView=focal+4*sway;
+            if(prev<.32f&&land>=.32f&&!muted)foot.PlayOneShot(Sole(true),.71f*gait);
+            if(land>=.78f){land=0;crossing=Slip.None;eye.fieldOfView=focal;HeadPose();}
+            return;
+        }
         float hit=Ease01(land/.21f),rise=Ease01((land-.37f)/.92f);
         float ring=land>.19f?Mathf.Sin((land-.19f)*24)*Mathf.Exp(-8*(land-.19f)):0;
         float weight=(.54f+.46f*hit)*(1-rise);
@@ -6970,7 +7125,7 @@ public sealed partial class HdrpWalk {
     }
     bool CutMask(float w,float h){
         if(drop<=0&&land<=0&&!leaving)return false;
-        float alpha=leaving?1:drop>0?.5f+.5f*Ease01((drop-.4f)/.48f):1-Ease01(land/.56f);
+        float alpha=leaving?1:drop>0?(crossing==Slip.Fold?FoldShade():.5f+.5f*Ease01((drop-.4f)/.48f)):1-Ease01(land/.56f);
         Fill(0,0,w,h,new Color(0,0,0,alpha));
         return true;
     }
@@ -7374,7 +7529,7 @@ public sealed partial class HdrpWalk {
         Fill(x,y+778,505,1,Thread);
         TextAt(x,y+796,626,26,L("WASD 移动      Shift 快跑      Ctrl 蹲下      空格 跳跃      E 交互 / 侧身","WASD Move    Shift Run    Ctrl Duck    Space Jump    E Use / Squeeze"),16,Marginal);
         TextAt(x,y+829,650,26,L("V 录像机      F 手电      B 挎包      Tab 理智      F1 帧率      F2 画质","V Tape    F Torch    B Bag    Tab SAN    F1 Stats    F2 Quality"),16,Marginal);
-        TextAt(x,y+874,665,30,pairRun&&inDepot?L("双人探索中菜单不会暂停世界","Online play continues while the menu is open"):inDepot?L("R 换电池     G 收起杏仁水     01 卷帘门返回","R Battery     G Stow water     Return at 01"):L("按 V 寻找信号，靠近裂隙后按住 E。","V: trace signal. Hold E at the tear."),16,Brass);
+        TextAt(x,y+874,665,30,pairRun&&inDepot?L("双人探索中菜单不会暂停世界","Online play continues while the menu is open"):inDepot?L("R 换电池     G 收起杏仁水     01 卷帘门返回","R Battery     G Stow water     Return at 01"):L("V 查看干扰   /   迎着潮痕走，也可录像时按住 E","V: investigate. Walk into damp paper or record + hold E."),16,Brass);
         Fill(w-525,y+865,466,39,new Color(.015f,.015f,.012f,.50f));
         TextAt(w-571,y+861,490,44,PictureMode+(pairRun?L("    /    双人 · 不存档","    /    Co-op · No save"):practice?"":L("    /    进层时自动保存","    /    Entry autosave")),16,Chalk,TextAnchor.MiddleRight);
         if(resume)SetPause(false);else if(back)ReturnToRun();else if(tools){if(pairRun)PairEnd("已离开双人房间");else OpenConsole(false);}
@@ -7651,6 +7806,441 @@ public sealed partial class HdrpWalk {
             if(!b.ReadBoolean()){Toast(L("物资或设备状态已改变","State changed"));return;}
             if(lootOp==1||lootOp==2)PackOne(lootKind,transform.position);
             if(lootOp==3){shift.bag[lootKind]--;if(bagOpen)BagView(false);Toast(L("物品已放下","Dropped"));}
+        }
+    }
+}
+
+public sealed partial class HdrpWalk {
+    // One compact, unlit-by-bake set under the old scene, never a second map.
+    // Only the camera moves. The ticket and the player's recoverable pose stay in the hall.
+    Transform passage;
+    Light passingLight;
+    float headStart;
+    void BuildPassage(){
+        passage=NodeAt(art,"Last strip of carpet",P(0,0,98));
+        var wall=Finish("Nicotine / borrowed passage",RGB(.52f,.36f,.18f),.19f);
+        var screed=Finish("Dust / unfinished slab",RGB(.19f,.21f,.22f),.31f);
+        Slab(passage,underlay,0,-.052f,.22f,3.64f,.1f,3.44f);
+        Slab(passage,screed,0,-.052f,7.44f,3.64f,.1f,11);
+        Slab(passage,graphite,0,2.93f,5.6f,3.68f,.15f,15);
+        Slab(passage,voidMat,0,1.44f,12.86f,3.7f,3,.15f);
+        for(int i=0;i<5;i++){
+            float z=1.12f+i*2.6f;
+            for(int k=-1;k<=1;k+=2){
+                Slab(passage,i<2?wall:screed,k*1.84f,1.42f,z,.12f,2.86f,2.61f);
+                Slab(passage,graphite,k*1.76f,.061f,z,.07f,.127f,2.61f);
+                Slab(passage,i<2?underlay:gunmetal,k*1.76f,1.45f,z+1.24f,.11f,2.9f,.118f);
+                if(i>=1){
+                    Slab(passage,patina,k*1.761f,.53f,z,.06f,.61f,2.56f);
+                    Slab(passage,honey,k*1.724f,.91f,z,.027f,.05f,2.6f);
+                }
+            }
+            if(i>0)Slab(passage,honey,0,.003f,z,.089f,.005f,1.03f);
+            Slab(passage,gunmetal,0,2.79f,z,1.31f,.106f,.3f);
+            if(i!=2)Slab(passage,i==0?amberLamp:tube,0,2.72f,z,1.17f,.025f,.13f);
+        }
+        for(int k=0;k<2;k++)Part(passage,stockPipe,lineMat,P(-1.18f+k*.31f,2.55f,5.82f),P(.87f,6.8f,.87f),0,90);
+        Batch(passage);
+        passingLight=Lamp(passage,P(0,2.5f,1.27f),105,6,false,RGB(1,.76f,.43f));
+        Lamp(passage,P(0,2.45f,7.86f),124,8,false,RGB(.57f,.75f,1));
+        headStart=eye.transform.localPosition.y;
+    }
+    void FoldShot(float dt){
+        float prev=drop;drop+=dt;
+        if(drop<.31f)return;
+        if(!passage){GatePower(false);BuildPassage();HDCamera.GetOrCreate(eye).Reset();}
+        float t=Mathf.Clamp01((drop-.31f)/2.04f);
+        float beat=t*Mathf.PI*8;
+        var at=passage.position+P(.031f*Mathf.Sin(beat*.5f),Mathf.Clamp(headStart,1.48f,1.67f)-.041f*Mathf.Sin(beat),.32f+4.37f*t);
+        eye.transform.SetPositionAndRotation(at,Quaternion.Euler(12*(1-Ease01(t/.58f))+1.15f*Mathf.Sin(beat),1.45f*Mathf.Sin(beat*.5f),1.6f*Mathf.Cos(beat*.5f)));
+        eye.fieldOfView=focal+4*Ease01(t);
+        passingLight.intensity=105*(1-Ease01(t/.64f));
+        bed.volume*=Mathf.Exp(-dt*3);local.volume*=Mathf.Exp(-dt*3);
+        if(!muted){
+            if(Mathf.FloorToInt((prev-.31f)/.51f)!=Mathf.FloorToInt((drop-.31f)/.51f))
+                foot.PlayOneShot(t<.46f?Sole(false):Sole(true),gait*.71f);
+            if(prev<1.23f&&drop>=1.23f)foot.PlayOneShot(railKnock,.24f*hum);
+        }
+        if(drop>=2.45f)Send(Journey.Cross,true,nearCut);
+    }
+    float FoldShade(){
+        if(drop<.32f)return Ease01(drop/.26f);
+        return Mathf.Max(1-Ease01((drop-.35f)/.29f),Ease01((drop-1.99f)/.35f));
+    }
+    // One additional set of scuffs per repeat; an extra fixture materialises
+    // behind the bend only once the player has crossed into the other copy.
+    Transform[] repeats;
+    Light returnStain;
+    int shownPass=-1;
+    void BuildRepetition(){
+        repeats=new Transform[3];
+        for(int i=0;i<3;i++){
+            var root=repeats[i]=NodeAt(homeArt,"Repeat "+(i+1),Vector3.zero);
+            Scores(root,P(-6.63f+i*.44f,1.28f,16.825f),.43f,211+i);
+            var mark=Film("Footfall / repeat",1,2977);
+            mark.SetFloat("_Amount",.75f);mark.SetFloat("_Seed",i*7.2f);mark.SetFloat("_Seconds",.12f);
+            for(int j=0;j<4;j++){
+                var print=FilmPlane(root,mark,P(-6.35f+j*.55f,.006f,18.54f-i*.44f+(j%2)*.14f),P(.17f,.37f,1),"Offset print");
+                print.localRotation=Quaternion.Euler(90,83+i*7,0);
+            }
+            if(i<2){
+                Slab(root,graphite,4.25f,2.61f,-18.26f+i*.54f,1.39f,.073f,.29f);
+                Slab(root,i==0?tube:amberLamp,4.25f,2.561f,-18.26f+i*.54f,1.23f,.028f,.14f);
+            }
+            root.gameObject.SetActive(false);
+        }
+        returnStain=Lamp(art,P(8.4f,1.43f,20.9f),0,4.55f,false,RGB(1,.049f,.017f));
+        returnStain.enabled=false;
+    }
+    void EchoPass(){
+        if(repeats==null)return;
+        int pass=stream.Inside||inDepot?0:path.InSpur?3:path.Passes;
+        if(shownPass!=pass){
+            for(int i=0;i<3;i++)repeats[i].gameObject.SetActive(i<pass);
+            if(shownPass>=0&&pass>shownPass&&!muted){
+                foot.PlayOneShot(railKnock,(pass==1?.12f:.23f)*hum);
+                if(pass==2&&echoFoot){
+                    echoFoot.transform.position=transform.position-transform.forward*2;
+                    echoFoot.PlayOneShot(Sole(false),.34f*gait);
+                }
+            }
+            shownPass=pass;
+        }
+        bool warn=pass==3&&!red.Inside;
+        returnStain.enabled=warn;
+        if(warn){
+            returnStain.transform.position=P(8.4f,1.43f,20.9f);
+            returnStain.intensity=19+3*Mathf.Sin(phaseTime*1.53f);
+        }
+    }
+    // A sealed, unbaked pocket in the same Level 0 scene. The original baked
+    // entrance is left intact for the gallery. World axes and threshold offsets
+    // match on both sides; the other map and the stock warehouse are not loaded.
+    static readonly Vector3 RedBase=P(0,0,158);
+    Transform redSet,redColumn,redBayDoor,redScars,redTracks,redFootprints,redRift;
+    readonly List<Light> redLights=new List<Light>();
+    readonly List<Transform> redTubes=new List<Transform>();
+    readonly List<float> redWatts=new List<float>();
+    readonly Vector3[] redTrail=new Vector3[18];
+    readonly Transform[] redPrints=new Transform[18];
+    RedPassage redWalk;
+    Light redExit;
+    AudioSource redDrag,redBoot;
+    AudioClip redScrape;
+    float redPrevZ,redBlink,redStepAt,redNextStep,redNextDrag,redBuzz,redReply;
+    int redStep,redPrint,redPathIndex;
+    bool redLate,redLast,redMissing,redExitDead;
+    Vector3 redStepPlace;
+    void BuildCrimson(){
+        redSet=NodeAt(art,"Negative / four rooms",RedBase);
+        var shell=NodeAt(redSet,"Fixed envelope 14.4 x 16.8",Vector3.zero);
+        var materials=Resources.FindObjectsOfTypeAll<Material>();
+        var redPaper=seal.GetComponent<Renderer>().sharedMaterial;
+        Material Stocked(string label,Material fallback){
+            foreach(var m in materials)if(m&&m.name==label)return m;
+            return fallback;
+        }
+        var pile=Stocked("Ochre pile",underlay);
+        var roof=Stocked("Mineral panels",tear);
+        var border=Stocked("Rubber skirting",graphite);
+        var trim=Stocked("Grid tee",gunmetal);
+        var paperCache=new Dictionary<(Material,int,int,int),Material>();
+        Material Roll(Material source,int tone,float width,float height){
+            var k=(source,tone,Mathf.RoundToInt(width*10),Mathf.RoundToInt(height*10));
+            if(paperCache.TryGetValue(k,out var v))return v;
+            v=Keep(new Material(source));v.name="Room / "+source.name+" "+tone;
+            Color dye=tone==0?RGB(.76f,.164f,.147f):tone==1?RGB(.47f,.092f,.074f):
+                tone==2?RGB(.281f,.063f,.049f):tone==3?RGB(.56f,.33f,.255f):RGB(.69f,.55f,.51f);
+            v.SetColor("_BaseColor",dye);
+            v.SetTextureScale("_BaseColorMap",new Vector2(width/2.4f,height/2.82f));
+            paperCache.Add(k,v);return v;
+        }
+        // Metre-space endpoints. The foyer and return passage retain the
+        // 2.82 m grid. The eastern hall rises one module above that line.
+        Slab(shell,Roll(pile,3,14.4f,16.8f),2.4f,-.1f,8.4f,14.4f,.2f,16.8f,true);
+        void Lid(float x,float z,float w,float d,float y){
+            Slab(shell,Roll(roof,4,w,d),x,y+.075f,z,w,.15f,d,true);
+            for(int i=1;i<Mathf.RoundToInt(w/.6f);i++)
+                Slab(shell,trim,x-w*.5f+.6f*i,y-.005f,z,.016f,.014f,d);
+            for(int i=1;i<Mathf.RoundToInt(d/.6f);i++)
+                Slab(shell,trim,x,y-.006f,z-d*.5f+.6f*i,w,.015f,.016f);
+        }
+        Lid(-2.4f,5.7f,4.8f,11.4f,2.82f);
+        Lid(4.8f,2.1f,9.6f,4.2f,2.82f);
+        Lid(4.8f,7.8f,9.6f,7.2f,3.42f);
+        Lid(2.4f,14.1f,14.4f,5.4f,2.82f);
+        foreach(float z in new[]{4.2f,11.4f})Slab(shell,Roll(redPaper,1,9.6f,.6f),4.8f,3.12f,z,9.6f,.61f,.12f,true);
+        Slab(shell,Roll(redPaper,1,7.2f,.6f),0,3.12f,7.8f,.14f,.61f,7.2f,true);
+        void Wall(Transform r,float x,float z,float w,float d,int tone){
+            Slab(r,Roll(redPaper,tone,Mathf.Max(w,d),3.42f),x,1.71f,z,w,3.42f,d,true);
+            Slab(r,border,x,.058f,z,w+.027f,.116f,d+.027f);
+            Slab(r,graphite,x,.119f,z,w+.022f,.011f,d+.022f);
+        }
+        // Offset the end wall by the depth of the original doorway return.
+        Wall(shell,2.4f,-.12f,14.88f,.24f,0);
+        Wall(shell,2.4f,16.92f,14.88f,.24f,2);
+        foreach(float x in new[]{-4.92f,9.72f}){
+            Wall(shell,x,5.7f,.24f,11.4f,x<0?1:0);
+            Wall(shell,x,14.1f,.24f,5.4f,2);
+        }
+        // First turn, empty hall, U-shaped west passage, deep gallery.
+        Wall(shell,5.70f,2.1f,.6f,4.2f,0);
+        Wall(shell,8.35f,4.8f,2.50f,.54f,0);
+        Wall(shell,2.1f,3.0f,4.2f,.24f,0);
+        Wall(shell,0,2.55f,.24f,5.1f,1);
+        Wall(shell,0,9.45f,.24f,3.9f,1);
+        Wall(shell,-2.4f,7.05f,.24f,9.3f,1);
+        Wall(shell,2.85f,11.4f,5.7f,.24f,1);
+        Wall(shell,8.85f,11.4f,1.5f,.24f,1);
+        Wall(shell,-1.14f,12.65f,.24f,2.5f,2);
+        Wall(shell,1.86f,15.42f,.24f,2.76f,2);
+        Wall(shell,4.62f,13.02f,.24f,3.24f,2);
+        Wall(shell,8.25f,13.44f,2.7f,.24f,2);
+        redColumn=NodeAt(redSet,"The one column",Vector3.zero);
+        Wall(redColumn,3.9f,7.8f,1.2f,1.2f,0);
+        redBayDoor=NodeAt(redSet,"A panel goes missing",Vector3.zero);
+        Wall(redBayDoor,6.9f,11.4f,2.4f,.24f,1);
+        // Only the diffuse strips go out. Sockets remain black in their recess.
+        void Fitting(float x,float z,float y,float watts,bool corner=false){
+            Slab(shell,graphite,x,y-.041f,z,1.33f,.072f,.49f);
+            Slab(shell,gunmetal,x,y-.078f,z,1.256f,.016f,.42f);
+            var face=NodeAt(redSet,"Twin strips",P(x,y-.104f,z));
+            for(int side=-1;side<=1;side+=2){
+                Slab(shell,tar,x+side*.60f,y-.107f,z,.07f,.066f,.33f);
+                Slab(face,watts>0?tube:graphite,0,0,side*.091f,1.15f,.027f,.043f);
+            }
+            if(watts<=0)return;
+            redTubes.Add(face);redWatts.Add(watts);
+            redLights.Add(Lamp(redSet,P(x,y-.21f,z),watts,corner?4.1f:5.8f,false,corner?RGB(1,.57f,.42f):RGB(1,.735f,.61f)));
+        }
+        Fitting(8.08f,1.8f,2.82f,59);
+        Fitting(2.4f,1.6f,2.82f,0);
+        Fitting(6.61f,7.18f,3.42f,85,true);
+        Fitting(1.81f,9.02f,3.42f,47);
+        Fitting(4.2f,5.4f,3.42f,0);
+        Fitting(-1.2f,3.6f,2.82f,27);
+        Fitting(-3.6f,3.6f,2.82f,26);
+        Fitting(-3.6f,8.4f,2.82f,26);
+        Fitting(-3.6f,13.2f,2.82f,15);
+        Fitting(.18f,15.65f,2.82f,0);
+        Fitting(3.2f,12.74f,2.82f,13);
+        Fitting(6.6f,15.63f,2.82f,0);
+        // A warm rectangle of borrowed light, never an interactive destination.
+        redRift=NodeAt(redSet,"Light under an impossible door",P(7.6f,0,16.778f));
+        Slab(redRift,amberLamp,0,.156f,0,1.72f,.027f,.012f);
+        Slab(redRift,amberLamp,-.86f,1.08f,0,.019f,1.87f,.012f);
+        redExit=Lamp(redSet,P(7.55f,.62f,16.41f),25,3.3f,false,RGB(1,.77f,.28f));
+        Batch(shell);
+        var water=Keep(new Material(Resources.Load<Shader>("DockWater")){name="Capillary stain",renderQueue=2974});
+        water.SetFloat("_Mode",4);water.SetFloat("_Seed",14.4f);
+        foreach(var pt in crimsonDamp){
+            var stain=FilmPlane(redSet,water,pt,P(3.3f,2.7f,1),"Sodden fibres");
+            stain.localRotation=Quaternion.Euler(90,pt.x*18,0);
+        }
+        // Peeling seams and displaced registration change after the first fold.
+        redScars=NodeAt(redSet,"Opened seams",Vector3.zero);
+        for(int i=0;i<13;i++){
+            bool west=i<6;
+            var at=west?P(-4.786f,.81f+.24f*(i%3),2.35f+2.2f*i):P(-4.1f+1.79f*(i-6),.92f+.33f*(i%3),16.786f);
+            var parent=NodeAt(i%3==0?redScars:redSet,"Split paper",at);
+            if(west)parent.localRotation=Quaternion.Euler(0,90,0);
+            Scores(parent,Vector3.zero,.49f+.21f*(i%4),2400+i);
+            var ink=Film("Mildew",1,2976);
+            ink.SetFloat("_Amount",.57f);ink.SetFloat("_Seconds",.19f);ink.SetFloat("_Seed",8+i);
+            FilmPlane(parent,ink,P(.025f,-.45f,-.002f),P(1.22f,1.54f,1),"Mould");
+            Slab(parent,underlay,.103f,.18f,-.021f,.082f,.37f,.005f).localRotation=Quaternion.Euler(-9,4,11);
+        }
+        redTracks=NodeAt(redSet,"A second trail",Vector3.zero);
+        redFootprints=NodeAt(redSet,"My return path",Vector3.zero);
+        var soleInk=Film("Heel / wet",1,2983);
+        soleInk.SetFloat("_Amount",.59f);soleInk.SetFloat("_Seed",42);soleInk.SetFloat("_Seconds",.07f);
+        Transform Boot(Transform r,Vector3 pos,float yaw){
+            var stamp=NodeAt(r,"Half print",pos);
+            stamp.localRotation=Quaternion.Euler(0,yaw,0);
+            FilmPlane(stamp,soleInk,P(0,0,.052f),P(.119f,.163f,1),"Toe").localRotation=Quaternion.Euler(90,0,0);
+            FilmPlane(stamp,soleInk,P(0,0,-.088f),P(.089f,.10f,1),"Heel").localRotation=Quaternion.Euler(90,0,0);
+            return stamp;
+        }
+        for(int i=0;i<13;i++)Boot(redTracks,P(-3.39f+.15f*(i%2),.008f,3.31f+i*.59f),180+(i%2==0?-7:7));
+        for(int i=0;i<redPrints.Length;i++)redPrints[i]=Boot(redFootprints,Vector3.zero,0);
+        redDrag=Channel("Behind plaster",16);redBoot=Channel("Off-beat soles",12);
+        distantVoice=Channel("Across the hall",20);nearVoice=Channel("At the shoulder",8);
+        redScrape=ScrapeSound();
+    }
+    static readonly Vector3[] crimsonDamp={P(8,.004f,1.54f),P(1.15f,.004f,6.4f),P(-3.57f,.004f,8.7f),P(.45f,.004f,15.7f),P(6.5f,.004f,14.9f)};
+    bool RedWet(Vector3 world){
+        var at=world-RedBase;at.y=0;
+        foreach(var patch in crimsonDamp)if((at-patch).sqrMagnitude<1.79f)return true;
+        return false;
+    }
+    void PlaceInRed(Vector3 delta){
+        body.enabled=false;transform.position+=delta;body.enabled=true;
+        Physics.SyncTransforms();RebaseView(delta);HDCamera.GetOrCreate(eye).Reset();
+        scanTimer=nearMix=pan=0;
+    }
+    void EnterCrimson(){
+        if(!redSet)BuildCrimson();
+        redSet.gameObject.SetActive(true);
+        redWalk=default;redBlink=.17f;redLate=redLast=redMissing=redExitDead=false;
+        redStep=redPrint=redPathIndex=0;redNextStep=0;redStepAt=0;
+        red.SetDread(sanity.Points,bootNoise.Next(6));
+        redNextDrag=11+red.Ending*1.73f;redReply=19+red.Ending;redBuzz=0;
+        redColumn.gameObject.SetActive(true);redBayDoor.gameObject.SetActive(true);
+        redTracks.gameObject.SetActive(false);redScars.gameObject.SetActive(false);
+        foreach(var b in redPrints)b.gameObject.SetActive(false);
+        if(returnStain)returnStain.enabled=false;
+        PlaceInRed(RedBase-P(0,0,21));
+        redPrevZ=transform.position.z-RedBase.z;
+        for(int i=0;i<redTrail.Length;i++)redTrail[i]=transform.position;
+        for(int i=0;i<2;i++)CrimsonPrint(transform.position-transform.forward*(.29f+.34f*i));
+        CrimsonMute(muted);
+        RedHallucinations(nearVoice,1.4f,.96f);
+        RedHallucinations(distantVoice,24.1f,.84f);
+        redDrag.transform.position=RedBase+P(8.38f,1.23f,.13f);
+        if(!muted){redDrag.pitch=.71f;redDrag.PlayOneShot(railKnock,.25f*hum);}
+    }
+    void LeaveCrimson(){
+        if(!redSet)return;
+        nearVoice.Stop();distantVoice.Stop();redDrag.Stop();redBoot.Stop();
+        redSet.gameObject.SetActive(false);
+        redBlink=0;redWalk=default;redNextStep=0;
+        if(returnStain)returnStain.enabled=false;
+    }
+    void CrimsonFold(Vector3 here,float t){
+        float dz=redWalk.Advance(here.x,redPrevZ,here.z,t);
+        if(dz!=0){
+            // A matching pair of ceiling grids and uninterrupted carpet mask the fold.
+            PlaceInRed(P(0,0,dz));redBlink=.105f;
+            redScars.gameObject.SetActive(true);redTracks.gameObject.SetActive(true);
+            redNextDrag=t+1.4f;
+            if(!muted){
+                redBoot.transform.position=transform.position-transform.forward*2;
+                redBoot.pitch=.76f;redBoot.PlayOneShot(Sole(true),.42f*gait);
+            }
+        }
+        redPrevZ=here.z+dz;
+        red.Discover(redWalk.Turns>0,redWalk.Deep);
+        if(redWalk.Shortcut&&redBayDoor.gameObject.activeSelf)redBayDoor.gameObject.SetActive(false);
+        if(!redLate&&(redWalk.Turns>0||t>27+red.Ending*2)){
+            redLate=true;redScars.gameObject.SetActive(true);redTracks.gameObject.SetActive(true);
+        }
+        if(redLate&&!redMissing){
+            Vector3 to=RedBase+P(3.9f,1.6f,7.8f)-eye.transform.position;
+            if(to.sqrMagnitude>6.25f&&Vector3.Dot(to.normalized,eye.transform.forward)<-.25f){
+                redMissing=true;redColumn.gameObject.SetActive(false);
+            }
+        }
+    }
+    void FalseLight(float t){
+        if(redWalk.Exposed&&!redExitDead){
+            redExitDead=true;redBlink=.09f;
+            redDrag.Stop();redNextDrag=t+3;
+            if(!muted){redDrag.transform.position=RedBase+P(7.5f,1.5f,16.6f);
+                redDrag.pitch=.48f;redDrag.PlayOneShot(railKnock,.23f*hum);}
+        }
+        float s=redExitDead?0:1-Ease01((t-red.OutAt+3)/4);
+        redRift.gameObject.SetActive(s>.18f);
+        redExit.enabled=s>0;redExit.intensity=31*s;
+    }
+    void RedPulse(float prev){
+        float t=red.Seconds;
+        redBlink=Mathf.Max(0,redBlink-(t-prev));
+        if(!red.Blind)CrimsonFold(transform.position-RedBase,t);
+        FalseLight(t);
+        for(int i=0;i<redLights.Count;i++){
+            float drop=1-Ease01((t-red.OutAt+5-(i%3)*2)/9);
+            if(redLate&&i==0||redWalk.Turns>0&&i==5||redWalk.Turns>1&&i==4)drop=0;
+            float flicker=.5f+.5f*Mathf.Sin(t*1.97f+i*13+Mathf.Sin(.71f*t));
+            float dim=1-Ease01((t-10)/28)*(.29f+.38f*flicker);
+            var l=redLights[i];l.intensity=redWatts[i]*dim*drop;
+            bool live=!red.Blind&&l.intensity>.65f;
+            l.enabled=live;
+            if(redTubes[i].gameObject.activeSelf!=live)redTubes[i].gameObject.SetActive(live);
+        }
+        CrimsonSound(prev,t);
+    }
+    void CrimsonPrint(Vector3 world){
+        int side=(redPrint&1)==0?1:-1;
+        var mark=redPrints[(redPrint++)%redPrints.Length];
+        var at=world+transform.right*(side*.095f);at.y=RedBase.y+.006f;
+        mark.SetPositionAndRotation(at,Quaternion.Euler(0,transform.eulerAngles.y+side*7,0));
+        mark.gameObject.SetActive(true);
+    }
+    void CrimsonStep(){
+        var p=transform.position;
+        redTrail[redPathIndex]=p;redPathIndex=(redPathIndex+1)%redTrail.Length;
+        if(redStep<5||RedWet(p))CrimsonPrint(p);
+        redStep++;
+        var t=red.Seconds;
+        if(t<14||redNextStep>0||redStep%3!=0)return;
+        redNextStep=t+.31f+.14f*red.Ending;
+        redStepPlace=redTrail[(redPathIndex+redTrail.Length-4)%redTrail.Length]+Vector3.up*.12f;
+        redStepAt=t;
+    }
+    AudioClip ScrapeSound(){
+        // Band-limited irregular grit dragged across a rough floor.
+        const int rate=24000;
+        var data=new float[rate*3];var dice=new System.Random(511);
+        float bass=0,grit=0;
+        for(int i=0;i<data.Length;i++){
+            float t=(float)i/rate;float noise=(float)dice.NextDouble()*2-1;
+            bass=Mathf.Lerp(bass,noise,.038f);grit=Mathf.Lerp(grit,noise,.205f);
+            float force=.46f+.25f*Mathf.Sin(5*t+Mathf.Sin(7.6f*t))+.15f*Mathf.Sin(13*t);
+            float edge=Ease01(t/.29f)*(1-Ease01((t-2.2f)/.8f));
+            data[i]=edge*force*(bass*1.5f+.42f*(grit-bass)+.055f*Mathf.Sin(428*t+Mathf.Sin(52*t)));
+        }
+        var clip=Keep(AudioClip.Create("Dragging / room tone",data.Length,1,rate,false));
+        clip.SetData(data,0);return clip;
+    }
+    void CrimsonMute(bool value){
+        if(!redSet)return;
+        redDrag.mute=redBoot.mute=nearVoice.mute=distantVoice.mute=value;
+    }
+    void CrimsonSound(float prev,float t){
+        if(red.Blind){
+            if(prev<red.BlackAt){redDrag.Stop();redBoot.Stop();}
+            // The picture goes first. One last sound breaks the silence.
+            if(!redLast&&t>=red.EndAt-3.25f&&!red.Dead){
+                redLast=true;
+                if(!muted){
+                    redBoot.transform.position=eye.transform.position-transform.forward*.49f;
+                    redBoot.pitch=red.Ending==0?.77f:red.Ending==1?.62f:.88f;
+                    redBoot.PlayOneShot(red.Ending==0?Sole(true):red.Ending==1?railKnock:redScrape,
+                        red.Ending==0?gait*.51f:hum*.43f);
+                }
+            }
+            return;
+        }
+        float close=Ease01((t-22)/31);
+        Vector3 ear=eye.transform.position;
+        var angle=Quaternion.Euler(0,Mathf.Sin(t*.331f+red.Ending)*74,0);
+        nearVoice.transform.position=ear-angle*transform.forward*Mathf.Lerp(5.2f,.31f,close);
+        distantVoice.transform.position=RedBase+P(2.2f+5.7f*Mathf.Sin(t*.19f),1.27f,12+3.7f*Mathf.Sin(t*.37f));
+        nearVoice.pitch=.96f-.145f*close;distantVoice.pitch=.82f+.094f*close;
+        if(redNextStep>0&&t>=redNextStep){
+            redNextStep=0;
+            if(!muted&&t-redStepAt<1){
+                redBoot.transform.position=redStepPlace;redBoot.pitch=.81f;
+                redBoot.PlayOneShot(Sole(RedWet(redStepPlace)),gait*(.31f+close*.26f));
+            }
+        }
+        if(t>=redReply){
+            redReply=t+7.6f+red.Ending*1.4f;
+            if(!muted&&!redBoot.isPlaying){
+                redBoot.transform.position=ear-transform.forward*2.17f+transform.right*.73f;
+                redBoot.pitch=.71f;redBoot.PlayOneShot(Sole(true),gait*.39f);
+            }
+        }
+        if(t>=redNextDrag){
+            redNextDrag=t+9+red.Ending*1.4f;
+            redDrag.transform.position=RedBase+P(6.61f,.17f,7.18f);
+            redDrag.pitch=.84f+.08f*red.Ending;
+            if(!muted)redDrag.PlayOneShot(redScrape,.69f*hum);
+            redBuzz=t+.4f;
+        }
+        if(redDrag.isPlaying&&t>redBuzz&&torch.enabled){
+            var ray=redDrag.transform.position-ear;
+            if(ray.sqrMagnitude<110&&Vector3.Dot(eye.transform.forward,ray.normalized)>.94f)redDrag.Stop();
         }
     }
 }

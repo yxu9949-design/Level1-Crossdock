@@ -1160,7 +1160,9 @@ public static class HdrpStudy
                         throw new BuildFailedException("Forward/reverse fold failed");
                 }
                 else if(a!=0 || !route.InSpur || route.Traverse(8.4f,23)!=0 ||
-                         route.Traverse(-4f,18)!=0 || route.InSpur)
+                         route.Traverse(-4f,18)!=0 || !route.InSpur || route.Traverse(.03f,18)!=0 ||
+                         !route.InSpur || route.Traverse(0,0)!=0 || route.InSpur || route.Passes!=2 ||
+                         route.Traverse(.03f,18)!=0 || !route.InSpur)
                     throw new BuildFailedException("Detour/return failed");
             }
             var south=new FoldPath();
@@ -1236,18 +1238,28 @@ public static class HdrpStudy
         var clock=new RedRoomClock();
         if(clock.Enter(true,1,18) || clock.Enter(false,8.4f,22) || clock.Enter(true,8.4f,21.5f) ||
            !clock.Enter(true,8.4f,21.76f))throw new BuildFailedException("Red room threshold");
+        clock.SetDread(100,5);
         clock.Tick(25,false);clock.Tick(50,true);
         if(clock.Seconds!=25 || clock.Candela>=810 || clock.Candela<=0 ||
            clock.Voices<=0 || clock.Enter(true,8.4f,22))throw new BuildFailedException("Red room timing");
-        clock.Tick(25,false);
+        clock.Tick(clock.OutAt-clock.Seconds,false);
         if(clock.Candela>0 || clock.Blind || clock.Dead)throw new BuildFailedException("Torch extinction");
-        clock.Tick(6,false);
+        clock.Tick(clock.BlackAt-clock.Seconds,false);
         if(!clock.Blind || clock.Darkness!=1 || clock.Voices!=0 || clock.Dead)throw new BuildFailedException("Blackout");
-        clock.Tick(4,false);
-        if(!clock.Dead)throw new BuildFailedException("End state");
-        Debug.Log($"L0HD red verified: {p.torch.intensity} cd / {p.torch.range}m, whisper {p.whispers.length:F1}s, doorway open then 19 closed rays; pause, 50s out, 56s black, 60s death OK");
+        clock.Tick(clock.EndAt-clock.Seconds,false);
+        if(!clock.Dead||clock.EndAt!=90)throw new BuildFailedException("End state");
+        var passage=new RedPassage();
+        if(passage.Advance(-3.6f,9.5f,9.7f,23)!=-4.8f ||
+           passage.Advance(-3.6f,9.5f,9.7f,29)!=-4.8f ||
+           passage.Advance(-3.6f,9.5f,9.7f,34)!=0 || !passage.Shortcut)
+            throw new BuildFailedException("West return");
+        passage.Advance(7.5f,14,15,38);
+        if(!passage.Deep||!passage.Exposed)throw new BuildFailedException("False light");
+        var early=new RedRoomClock();early.Enter(true,8.4f,22);early.SetDread(2,0);
+        early.Discover(true,true);early.Tick(75,false);
+        if(!early.Dead||early.EndAt!=75)throw new BuildFailedException("Dread lower limit");
+        Debug.Log($"L0HD red verified: {p.torch.intensity} cd / {p.torch.range}m, whisper {p.whispers.length:F1}s; pause, two west returns, false light, 75-90s death OK");
     }
-
 
     static void Verify()
     {
