@@ -1,13 +1,14 @@
 # Level1-Crossdock｜后室：夜班回声
 
-私有开发备份。包含现有两层、Unity 工程、游戏实际使用的外置模型和素材说明。第三方素材不因本仓库而变更许可，请勿公开转发。
+Unity HDRP 原工程与发行入口。第三方素材仍受原许可约束，来源和署名见游戏内附说明。
 
-## 下载即玩（Windows 64 位）
+## Windows 64 位
 
-[单人 + 双人测试版 ZIP](https://github.com/yxu9949-design/Level1-Crossdock/releases/download/v0.2.0-lan.1/Crossdock-lan-Win64.zip) ｜ [原单人版 ZIP](https://github.com/yxu9949-design/Level1-Crossdock/releases/download/v0.1.0-single/Crossdock-single-Win64.zip)
+- **已经安装旧版**：[只下载小更新器](https://github.com/yxu9949-design/Level1-Crossdock/releases/latest/download/Crossdock-Updater.zip)，把里面的 **更新游戏.exe** 解压到与 Windows-HDRP、实体模型 两个文件夹同级的位置。退出游戏，双击更新器，按回车确认。
+- **第一次玩**：[下载完整游戏 ZIP](https://github.com/yxu9949-design/Level1-Crossdock/releases/latest/download/Crossdock-Win64.zip)。完整解压，打开 **Windows-HDRP/Level0.exe**。不用安装 Unity。不要用 GitHub 的 Source code 或 Download ZIP。
+- **以后更新**：双击根目录的 **更新游戏.exe**。它会获取签名清单 update.dat，按需下载缺少的分块。不需要手动打开 .dat，单人游戏仍可离线玩。
 
-请使用有仓库权限的 GitHub 账号下载。选 Releases 中的 Win64.zip，不要下载 Source code 或 Code → Download ZIP。
-完整解压到新目录，运行 **Windows-HDRP/Level0.exe**。不用安装 Unity，也不用单独下载模型。不要把 exe 单独拖出来。
+[更新与回滚说明](Work/Updater/使用说明.txt) · [维护者发布步骤](Work/Updater/发布说明.md) · [保留旧单人版](https://github.com/yxu9949-design/Level1-Crossdock/releases/download/v0.1.0-single/Crossdock-single-Win64.zip)
 
 ### 和朋友联机
 

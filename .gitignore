@@ -3,6 +3,15 @@
 !/README.md
 !/Work/
 /Work/*
+!/Work/Updater/
+/Work/Updater/*
+!/Work/Updater/使用说明.txt
+!/Work/Updater/Build.ps1
+!/Work/Updater/package.py
+!/Work/Updater/public.xml
+!/Work/Updater/Sign.ps1
+!/Work/Updater/Update.cs
+!/Work/Updater/发布说明.md
 !/Work/HDRP/
 /Work/HDRP/*
 !/Work/HDRP/Project/
