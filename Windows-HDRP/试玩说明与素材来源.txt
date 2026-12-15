@@ -1,0 +1,188 @@
+﻿后室  /  夜班回声
+保留原来的单层加载、进层存档和追逐无限体力。多人模式仍是预留入口，本次没有加入新的层级。
+仓库：货架按门洞遮挡剔除；猎犬近身用完整网格。画质选项、阴影分辨率与 TAA 保持原设置。
+停电时看灯熄灭的方向。别把求救声当成可靠的路标，停下来听听有没有多响几步。
+Esc 暂停。B 开关挎包，滚轮或 1–4 选择，右键拖动查看，E 或左键点击物品使用，Q 放下。点空白不消耗物资。
+远处人声、红室低语和电台均使用英语合成音（Microsoft Aria / Jenny / Guy），求救声和电台配中文字幕。游戏运行不需要联网合成语音。
+
+后室  /  单层加载版
+用鼠标或方向键选择，回车进入单人模式，自动读入原来的进层存档。多人模式尚未开放。
+按 V 打开录像机，REC 右侧显示七格信号。面对裂隙按住 E 切出，01 卷帘门可返回。
+切出时会有第一人称失重、短暂黑场和落地缓起。上一层先卸载，下一层再进入；载入时间取决于磁盘与硬件。
+真实追逐期间 STA 保持 100，即使刚耗尽也可立即冲刺；追逐结束后按正常规则消耗。饱食、生命和理智仍独立计算。
+英语配音已更新，详见上文。
+F1 查看帧率，F2 切换清晰（默认 2560×1600）和流畅（1920×1200）。以下为原操作说明与素材来源；如有出入，以本次变动为准。
+
+试玩 / 伪装与饱食
+左上角显示 SAN 理智、HP 生命、STA 体力、饱食度。满饱食为 100，静止、走路和跑步分别每秒消耗 0.06、0.10 和 0.18。低于 25 后体力恢复逐渐变慢；饱食为 0 时跑速由 4.10 降为 3.30，走路和蹲行速度不变。
+按 B 打开背包，左键点击格子直接使用，也可滚轮或数字键选择后用左键或 E 使用。右键旋转，Q 放下，B 收起。每份罐头恢复 45 饱食度，不再恢复理智或提供新的理智减耗效果。吃饱不会浪费罐头。F8 补给测试预置 40 饱食。
+起跳消耗 12 体力，冲刺每秒消耗 10。停止消耗 1.5 秒后恢复，饱食充足时走路每秒恢复 7，静止 15。体力耗尽后到 20 才能再次冲刺。
+Level 1 窃皮者伪装成穿黄色防护服的玩家，近距离相遇后变身追逐，脱离后重新伪装。变身后接触致命。猎犬咬伤后仍可逃走，停电后会有更多笑魇。
+死亡时保留现场视角，倒地后叠加取景器干扰和红色 Dead，自动返回 Level 0。片尾可按 Enter 提前重生。只在进层时保存，F8 不写常规进度。
+
+进度与重生
+进入 Level 0 或 Level 1 时自动存档。中途退出下次从该层入口继续，包括进层时的背包、理智和任务状态。没有实时存档、手动存读或营地存档。旧版途中存档不会被覆盖或自动读取。
+Level 1　/　北线·交接班
+按 Tab 查看线索。按 E 阅读 07 营地交班条，在 10 装卸台尽头的桌上收听军用电台（英语语音、中文字幕）。05 维修廊合闸后可开启 08 转运闸；01 可反向切出。
+09 停车区可从 04 北门到达。11 员工休息室正门卡死，从门外向左绕到侧墙，按住 Ctrl 穿过 12 检修风道。室内桌上还有第二台电台。
+怪物和物品动作未改。玩家提供的电台、风扇、五款车：D:\游戏\Blender建模\Level1_电台风机与车辆。电台英语由 Microsoft Zira Desktop 合成。
+
+玩家提供的模型：尺寸、轴向、贴图和网格适配；扇叶独立旋转，烧毁车减面。
+军用电台 | Military Radio | ForaMon (https://sketchfab.com/ForaMon)
+https://sketchfab.com/3d-models/military-radio-099f56505d30414e970d79e4872a752d | CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/)
+墙面换气扇 | Ventilation Fan | PolyDavid (https://sketchfab.com/PolyDavid)
+https://sketchfab.com/3d-models/ventilation-fan-bd7d646645e74ace92d72c6e070adb72 | CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/)
+锈蚀车 | Old Rusty Car | Renafox (https://sketchfab.com/kryik1023)
+https://sketchfab.com/3d-models/old-rusty-car-95baa20ebc5d4d2e869f0b549be838fe | CC-BY-NC-4.0 (http://creativecommons.org/licenses/by-nc/4.0/)
+烧毁轿车 | car burned in the fire old car samand | adventurer (https://sketchfab.com/ahmagh2e)
+https://sketchfab.com/3d-models/car-burned-in-the-fire-old-car-samand-58c61d7e3d854a01a0455cc8d36d3a98 | CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/)
+废弃车 | Lowpoly Abandoned Simple Car Prop - Game Ready | Rashad Ibrahimli (https://sketchfab.com/rashad-ibrahimli)
+https://sketchfab.com/3d-models/lowpoly-abandoned-simple-car-prop-game-ready-946f633dca3b4008926d7049e538008a | CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/)
+旧车 | old car | landout (https://sketchfab.com/landout)
+https://sketchfab.com/3d-models/old-car-a40bb3272e1b4ab2b507ba13177a7c2e | CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/)
+老式小车 | Grungy Little Car | Renafox (https://sketchfab.com/kryik1023)
+https://sketchfab.com/3d-models/grungy-little-car-ba693b225f9a4070867ed3df3e59aebe | CC-BY-NC-4.0 (http://creativecommons.org/licenses/by-nc/4.0/)
+
+Level 1  /  军用背包与物品查看
+B 打开背包，2 选电池，4 选罐头。包里有对应物品时，按住鼠标右键拖动查看；左键或 E 使用，Q 放到干地上。关包后对准地上物品按 E 拾取。
+背包中显示蓝色电池和开盖炖肉罐头；补给箱和地上显示 AA 电池与封口旧罐头。只是展示不同，不会增加物品种类。
+
+玩家提供 GLB · 模型作者与许可（据原始素材内嵌说明）
+改动：拆分取用、尺寸及坐标轴适配、贴图缩放与 HDRP 通道转换。
+
+军用背包 | Military Bag | kolopolo (https://sketchfab.com/kolopolo)
+https://sketchfab.com/3d-models/military-bag-67ea6da8af1341cba1322027bc47feaa | CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/)
+
+地面_苏联肉罐头 | Soviet old tin cans milk, meat, fish | TwilightFox (https://sketchfab.com/twilightfox)
+https://sketchfab.com/3d-models/soviet-old-tin-cans-milk-meat-fish-70a8473dd5ef4431a9184b75d09f0747 | CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/)
+
+地面_AA电池 | AA Battery | HusarL (https://sketchfab.com/HusarL)
+https://sketchfab.com/3d-models/aa-battery-d3e533bb1bd948f68bf0a7ead9a5e211 | CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/)
+
+包内_电池 | Battery - Batarya | Veysel Gök (https://sketchfab.com/veysel.gok.vg)
+https://sketchfab.com/3d-models/battery-batarya-36b4645f36c94b2f9575f664d1ad76a4 | CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/)
+
+包内_炖肉罐头 | Can of stew | Yury Misiyuk (https://sketchfab.com/Tim0)
+https://sketchfab.com/3d-models/can-of-stew-ded8b8ef47e84701bb528300f7833732 | CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/)
+
+Level 1  /  止血绷带与接触规则
+明细：B 打开挎包，3 选择止血绷带，按住鼠标右键拖动可旋转查看，Q 放下，E 使用。每卷恢复 46 HP（不超过 100）。
+笑魇和窃皮者接触即死；用手电照住笑魇可逼停。猎犬咬伤扣 29 HP，最低保留 1 HP，咬中后按住 Shift 和方向键跑开。
+止血绷带由玩家提供的 SM_Bandage_01.FBX 转换，原始网格与 UV，项目自制织物材质。未核验对外发行许可。
+
+Level 1  /  猎犬、窃皮者、笑魇
+本版三个实体已装好，可在解锁后的 F8 → Level 1 分别试用。笑魇平移或停下时都会水平朝向玩家，不播放骨骼动画。派对客动作已准备好，不会在本层出现。
+模型原件与下载信息由玩家提供；派对客文件夹仅作后续预留，不要覆盖其他实体。模型来源、署名与再分发条件以原作者许可为准，未核验其对外发行权限。
+夜班  /  Level 1     2026-12-15
+进入 01 后，右前方有补给箱，左边是工具箱。E 开盖，等盖子打开再按 E 逐件收取。
+B 打开 8 格挎包；滚轮或 1–4 选物，按住鼠标右键拖动查看；E 使用、Q 放下。R 快速更换手电电池。场景原有的杏仁水可按 G 收进挎包。
+主电源跳闸时可去 05 柜前按 E 接通局部照明。对准笑魇打光；绕开猎犬时避免奔跑和踩水；提防远处走近的人影。
+解锁测试模式后：F8 → Level 1 → 补给试用、笑魇、猎犬、窃皮者或断电演练。测试中 Esc 返回正式探索。
+实体模型在游戏目录单独保存。游戏同级的“实体模型”文件夹下，笑魇、猎犬、窃皮者三个子文件夹各放一个内嵌贴图的 GLB 文件后重启。未配置的实体不会生成。
+新增物品和设备为本地 Blender 自制，12 组模型。工程见：D:\游戏\Blender建模\Level1_夜班\夜班_物品与设备.blend
+新增音色为本项目合成，沿用原有脚步采样和材质，素材说明见下。
+
+本版：快捷静音 M 只在本次游戏有效。暂停菜单右上可恢复声音，音量滑块仍单独保存。
+F8 测试可按 E 试饮（满理智也可）、操作维修走廊墙柜、通过裂隙或返回；退出恢复正式进度。
+04 积水区：由南侧、东侧坡道下水；水底低于外围 78 厘米，水深 51 厘米。
+
+转运站  /  Level1-Crossdock  /  Windows HDRP
+从本文件所在目录运行 Level0.exe。与旧版分目录，请保留整个目录。
+正式探索：V 打开取景，转身找切出信号，贴近墙上裂隙，长按 E 约 1.35 秒。六处切出通向不同落点。
+Level 1：01 停车层卷帘门返回出发口。西侧通往车库与积水区，东侧通往货运仓库及维修区，北侧为泵站连廊。转运闸门暂不通往 Level 2。
+F 手电；V 取景；E 交互。F5 存档，F9 读取。已分离新版存档 crossdock-v1.json，首次可以读取旧版 crossing-v1.json，不覆盖旧版。
+已解锁指令菜单后按 F8：大厅与切出点 16 / 无限区 16 / LEVEL 1 共 12。推荐先看叉车装卸位、检修配电柜、临时营地。
+测试中可调 SAN、坐标或体验 19 秒断电。F8 → 退出测试，返回原探索。测试与正式存档隔离。
+本版新增 21 组外部模型、3 组材质，另用工业桶和混凝土墙材质。经 Blender 整理，含自制叉车、货架、托盘、水泵和护栏等。
+Poly Haven / CC0   https://polyhaven.com/license
+Cardboard Box 01  |  Rahul Chaudhary  |  https://polyhaven.com/a/cardboard_box_01
+Industrial Storage Cart  |  Jule Bielitz  |  https://polyhaven.com/a/industrial_storage_cart
+Portable Generator  |  James Ray Cock  |  https://polyhaven.com/a/portable_generator
+Power Box 01  |  Rico Cilliers, Yann Kervran  |  https://polyhaven.com/a/power_box_01
+Rollershutter Door  |  MP  |  https://polyhaven.com/a/rollershutter_door
+Industrial Plastic Container  |  Galo Benivegna  |  https://polyhaven.com/a/industrial_pastic_container
+Metal Tool Chest  |  Yann Kervran, John Hutcheson  |  https://polyhaven.com/a/metal_tool_chest
+Cement Bag  |  PierreB3D  |  https://polyhaven.com/a/cement_bag
+Worn Metal Rack  |  Luca B  |  https://polyhaven.com/a/worn_metal_rack
+Korean Fire Extinguisher 01  |  UM JOORIN  |  https://polyhaven.com/a/korean_fire_extinguisher_01
+Old Bed Frame  |  Luca B  |  https://polyhaven.com/a/old_bed_frame
+Tool Cart  |  Savva Zakharov  |  https://polyhaven.com/a/tool_cart
+Metal Toolbox  |  Mateusz Sadek  |  https://polyhaven.com/a/metal_toolbox
+Utility Box 02  |  James Ray Cock  |  https://polyhaven.com/a/utility_box_02
+Wet Floor Sign 01  |  Fran Calvente  |  https://polyhaven.com/a/WetFloorSign_01
+Plastic Bottle Gallon  |  Rahul Chaudhary  |  https://polyhaven.com/a/plastic_bottle_gallon
+Trashbag  |  Benny Weimer  |  https://polyhaven.com/a/trashbag
+Ladder Sectioned 01  |  MP  |  https://polyhaven.com/a/ladder_sectioned_01
+Caged Hanging Light  |  Ulan Cabanilla  |  https://polyhaven.com/a/caged_hanging_light
+Garden Hose Wall Mounted 01  |  Kuutti Siitonen  |  https://polyhaven.com/a/garden_hose_wall_mounted_01
+Metal Stool 02  |  Ulan Cabanilla  |  https://polyhaven.com/a/metal_stool_02
+Rusty Painted Metal  |  Amal Kumar  |  https://polyhaven.com/a/rusty_painted_metal
+Wood Planks Dirt  |  Rob Tuytel  |  https://polyhaven.com/a/wood_planks_dirt
+Dirty Concrete  |  Rob Tuytel  |  https://polyhaven.com/a/dirty_concrete
+Barrel 02  |  Jorge Camacho  |  https://polyhaven.com/a/Barrel_02
+Concrete Wall 006  |  Dario Barresi, Charlotte Baglioni  |  https://polyhaven.com/a/concrete_wall_006
+
+以下保留旧版素材说明和署名（操作、存档以本版为准）：
+仓储区脚步素材
+Footsteps on different surfaces | congusbongus
+https://opengameart.org/content/footsteps-on-different-surfaces
+https://opengameart.org/sites/default/files/footsteps_0.zip
+采用 boots、water，衍生音效由本版重新取样、均衡、叠加鞋底声和短反射、调整音量。保留出处，未修改地毯动作。
+CC BY 3.0 https://creativecommons.org/licenses/by/3.0/
+Dry:
+Derived from footstep-concrete.wav by swuing
+http://www.freesound.org/people/swuing/sounds/38873/
+
+http://creativecommons.org/licenses/by/3.0/
+Wet:
+Derived from Water Footsteps by EminYILDIRIM
+https://freesound.org/people/EminYILDIRIM/sounds/608663/
+
+And footstep-concrete.wav by swuing
+http://www.freesound.org/people/swuing/sounds/38873/
+
+http://creativecommons.org/licenses/by/3.0/
+
+Additional scuff layer: Kenney Impact Sounds (CC0), inherited from project carpet recordings.
+https://kenney.nl/assets/impact-sounds
+
+折返  /  余像     Windows 试玩
+启动 Windows-HDRP 下的 Level0.exe；请保留程序旁的整个数据目录。
+本版来自 Level0-FieldKit，不是旧目录中的同名程序。两版共用上一版的存档位置，切出和返回会自动保存。
+
+怎样寻找裂隙
+1. 在 Level 0 主厅按 V 开录像机，观察 REC 旁的信号条。站定转一圈，朝信号最强的方向走。
+2. 信号强度并非路线导航，中间如果有墙，请绕行。迷路时回到主厅。练习模式、红室和无限区不能切出。
+3. 找到能透视停车层的墙面，靠近并对准裂隙，按住 E 约 1.35 秒，提前松开可取消。
+4. 右侧货架前的木箱上有杏仁水。理智未满时对准瓶身按 E，等拧开并喝完再继续；整局一次，最多恢复 35 点。
+5. 沿停车层中间车道走到远端卷帘门，按住 E 返回。此处是试玩回程，不代表维基的固定出口。
+M 静音，F 手电，Tab 理智，Esc 菜单，F5 存档，F9 读档。切换层级或开始新一轮探索前，留意旧检查点可能被覆盖。
+
+制作说明
+墙面信号来自停车层实际渲染；录像机开启且接近裂隙时才启用额外视角。
+杏仁水 07、感应体为本次 Blender 建模，动作由 Unity 播放。线怪是幻觉，不追击或伤害玩家。
+感应体使用部分现成线束和接头：Poly Haven / Modular Electric Cables，Kuutti Siitonen，CC0。
+https://polyhaven.com/a/modular_electric_cables
+各段以本地网格选取、转向和重新组合；未使用影视角色或其他游戏的角色模型。
+模型工程和预览：D:\游戏\Blender建模\后室_切出优化
+参考：https://backrooms-wiki-cn.wikidot.com/almond-water
+
+层级依据和改编说明
+参考 The Backrooms Wikidot，不使用其页面图片。层级设定的改编部分采用 CC BY-SA 3.0：
+https://creativecommons.org/licenses/by-sa/3.0/
+Level 0 - 教学关卡：etoisle，中文翻译 Dr Vodka Skyy
+https://backrooms-wiki.wikidot.com/level-0
+https://backrooms-wiki-cn.wikidot.com/level-0
+Level 1 - 宜居地带：Praetor3005、DivineAtlas，中文翻译 ShorterIsBetter9、Linw5、whitelu、MC13min、wild ghost377
+https://backrooms-wiki.wikidot.com/level-1
+https://backrooms-wiki-cn.wikidot.com/level-1
+按层级特征重新设计了探索路径。录像机引导、三划标记、回程卷帘门、补给数值及检查点为本试玩的玩法设计。
+人影只是一种会消失的幻觉，不存在追逐或造成伤害的实体。
+
+本次新增素材  /  Poly Haven，CC0
+https://polyhaven.com/a/concrete_floor_02      Concrete Floor 02 · Rob Tuytel
+https://polyhaven.com/a/modular_industrial_pipes_01      Modular Industrial Pipes 01 · Jorge Camacho
+https://polyhaven.com/a/steel_frame_shelves_01      Steel Frame Shelves 01 · James Ray Cock
+https://polyhaven.com/a/wooden_crate_01      Wooden Crate 01 · James Ray Cock
+https://creativecommons.org/publicdomain/zero/1.0/
+原文件经校验，按游戏需求选用部分网格、调整缩放和朝向、转换材质通道。此前版本的模型和声音沿用原项目。
