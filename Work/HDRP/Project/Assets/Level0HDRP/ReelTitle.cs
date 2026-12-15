@@ -71,6 +71,7 @@ public sealed class ReelTitle : MonoBehaviour {
     }
     public void Solo(){
         if(loading||bridge)return;
+        LanPair.Close();
         room.PlayOneShot(click,.85f);Cursor.visible=false;
         StartCoroutine(Roll(HdrpWalk.EntryIsDock()?Dock:Lobby));
     }
@@ -88,6 +89,7 @@ public sealed class ReelTitle : MonoBehaviour {
         age+=Mathf.Min(.066f,Time.unscaledDeltaTime);
         room.volume=.31f*Mathf.SmoothStep(0,1,age*.56f)*(1-dim);
         if(loading)return;
+        if(pairing){PairFrame();return;}
         focus=Mathf.MoveTowards(focus,1,Time.unscaledDeltaTime*5.5f);
         if(Input.GetKeyDown(KeyCode.DownArrow)||Input.GetKeyDown(KeyCode.S))Pick((selection+1)%3);
         if(Input.GetKeyDown(KeyCode.UpArrow)||Input.GetKeyDown(KeyCode.W))Pick((selection+2)%3);
@@ -100,6 +102,7 @@ public sealed class ReelTitle : MonoBehaviour {
         }
         if(Input.GetKeyDown(KeyCode.Escape))Pick(2);
         if(accept&&selection==0)Solo();
+        if(accept&&selection==1)PairPanel();
         if(accept&&selection==2)Application.Quit();
     }
     void Ink(Rect r,Color c){GUI.color=c;GUI.DrawTexture(r,Texture2D.whiteTexture);}
@@ -108,7 +111,7 @@ public sealed class ReelTitle : MonoBehaviour {
         GUI.color=Color.white;GUI.Label(new Rect(x,y,width,height),s,type);
     }
     void OnGUI(){
-        if(Event.current.type!=EventType.Repaint)return;
+        if(!pairing&&Event.current.type!=EventType.Repaint)return;
         var before=GUI.matrix;var color=GUI.color;
         float w=Screen.width,h=Screen.height;
         var screen=new Rect(0,0,w,h);
@@ -125,6 +128,7 @@ public sealed class ReelTitle : MonoBehaviour {
         }
         GUI.color=Color.white;GUI.DrawTexture(screen,shade);
         GUI.matrix=Matrix4x4.Scale(new Vector3(Scale,Scale,1));w/=Scale;h/=Scale;
+        if(pairing&&!loading){PairSheet(w,h);GUI.matrix=before;GUI.color=color;return;}
         float x=X,y=Y;
         // A single optical plane, with a little airborne dust in the light.
         for(int i=0;i<34;i++){
@@ -138,11 +142,12 @@ public sealed class ReelTitle : MonoBehaviour {
         for(int i=0;i<3;i++){
             var r=Row(i);bool chosen=selection==i;
             float f=chosen?Mathf.SmoothStep(0,1,focus):0;
-            Color col=i==1?new Color(.5f,.49f,.448f):chosen?Bone:new Color(.74f,.73f,.685f);
-            if(chosen)Ink(new Rect(x-44,r.center.y-1,14+18*f,2),i==1?col:Ochre);
+            Color col=chosen?Bone:new Color(.74f,.73f,.685f);
+            if(chosen)Ink(new Rect(x-44,r.center.y-1,14+18*f,2),Ochre);
             Print(x+f*9,r.y,240,r.height,i==0?"单 人 模 式":i==1?"多 人 模 式":"退 出 游 戏",30,ui,col);
-            if(i==1)Print(x+186+f*9,r.y,180,r.height,"暂未开放",16,ui,new Color(.64f,.595f,.486f));
+            if(i==1)Print(x+186+f*9,r.y,180,r.height,"局域网 · 双人",16,ui,new Color(.64f,.595f,.486f));
         }
+        if(!loading&&LanPair.Notice.Length>0)Print(x,y+266,880,39,LanPair.Notice,19,ui,Ochre);
         float line=h*.907f;
         Ink(new Rect(x,line,23,2),Ochre);
         Print(x+36,line-18,320,36,"现 场 录 像    /    0 1",15,ui,new Color(.68f,.65f,.58f));
@@ -151,6 +156,71 @@ public sealed class ReelTitle : MonoBehaviour {
         GUI.matrix=before;
         Ink(screen,new Color(0,0,0,Mathf.Max(dim,1-Mathf.SmoothStep(0,1,age*1.37f))));
         GUI.color=color;
+    }
+    bool pairing;
+    string ticketText="";
+    System.Collections.Generic.List<string> adapters;
+    int adapter;
+    void PairPanel(){
+        if(bridge||loading)return;
+        LanPair.Notice="";pairing=true;adapters=LanPair.Addresses();adapter=0;ticketText="";
+    }
+    void PairCancel(){
+        if(LanPair.Busy)LanPair.Close();
+        else {pairing=false;LanPair.Notice="";Pick(1);}
+    }
+    void PairFrame(){
+        LanPair.Tick();
+        if(LanPair.Active){
+            Cursor.visible=false;room.PlayOneShot(click,.85f);
+            StartCoroutine(Roll(Lobby));return;
+        }
+        if(Input.GetKeyDown(KeyCode.Escape)){PairCancel();return;}
+        if(!LanPair.Busy&&Input.GetKeyDown(KeyCode.Return)&&ticketText.Length>0)LanPair.Join(ticketText);
+    }
+    void PairSheet(float w,float h){
+        if(adapters==null||adapters.Count==0)return;
+        float x=X,y=h*.5f-350;
+        Ink(new Rect(0,0,w,h),new Color(.008f,.009f,.008f,.42f));
+        void Line(float dy){Ink(new Rect(x,y+dy,574,1),new Color(1,.92f,.73f,.21f));}
+        bool ButtonAt(float dx,float dy,float width,string name,bool bright=false){
+            var rect=new Rect(x+dx,y+dy,width,52);
+            bool hot=rect.Contains(Event.current.mousePosition);
+            if(hot)Ink(new Rect(rect.x,rect.yMax-2,rect.width,2),Ochre);
+            Print(rect.x,rect.y,rect.width,rect.height,name,bright?23:20,ui,hot||bright?Ochre:Bone);
+            return GUI.Button(rect,GUIContent.none,GUIStyle.none);
+        }
+        Print(x,y,560,30,"02    /    L A N      +      C O - O P",17,mono,Ochre);
+        Print(x-4,y+44,600,91,"双人探索",58,titleFont,Bone);
+        Print(x,y+147,660,36,"同一局域网或 Radmin VPN   ·   先各自脱困，再在 Level 1 会合",18,ui,Bone);
+        Line(208);
+        if(LanPair.Busy){
+            Print(x,y+244,560,36,LanPair.Host?"把邀请地址发给队友":"正在连接",21,ui,Ochre);
+            if(LanPair.Host){
+                Print(x,y+294,580,68,LanPair.Invite,34,mono,Bone);
+                if(ButtonAt(0,383,210,"复制邀请地址",true)){
+                    GUIUtility.systemCopyBuffer=LanPair.Invite;LanPair.Notice="已复制，等待队友连接";
+                }
+            }
+        }else{
+            Print(x,y+224,590,38,"房主   /   点击地址切换本机网卡",17,ui,Ochre);
+            if(ButtonAt(0,271,330,adapters[adapter]+"     ›"))adapter=(adapter+1)%adapters.Count;
+            if(ButtonAt(405,271,166,"创建房间",true))LanPair.Create(adapters[adapter]);
+            Print(x,y+335,642,30,adapters[adapter]=="127.0.0.1"?"当前为本机测试，异地请选虚拟网卡地址":"使用受信任的私有网络     /     TCP 27761",16,ui,Bone);
+            Line(391);
+            Print(x,y+412,620,38,"队友   /   填写房主的完整邀请地址",17,ui,Ochre);
+            var field=new Rect(x,y+466,345,52);
+            Ink(field,new Color(.02f,.02f,.019f,.87f));Ink(new Rect(x,field.yMax,345,1),Ochre);
+            GUI.color=Color.white;
+            var st=new GUIStyle(GUI.skin.textField){font=mono,fontSize=22,alignment=TextAnchor.MiddleLeft};
+            st.normal.background=null;st.focused.background=null;st.hover.background=null;
+            st.normal.textColor=st.focused.textColor=st.hover.textColor=Bone;
+            ticketText=GUI.TextField(field,ticketText,32,st);
+            if(ButtonAt(363,466,74,"粘贴")){var clip=GUIUtility.systemCopyBuffer.Trim();ticketText=clip.Length<=32?clip:"";}
+            if(ButtonAt(457,466,129,"加入房间",true))LanPair.Join(ticketText);
+        }
+        Line(561);Print(x,y+582,739,39,LanPair.Notice,18,ui,Ochre);
+        if(ButtonAt(0,659,282,LanPair.Busy?"取消连接    ESC":"返回主菜单    ESC"))PairCancel();
     }
     void OnDestroy(){
         if(room)room.Stop();

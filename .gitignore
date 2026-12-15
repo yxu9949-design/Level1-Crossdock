@@ -15,6 +15,7 @@
 !/Windows-HDRP/
 /Windows-HDRP/*
 !/Windows-HDRP/试玩说明与素材来源.txt
+!/Windows-HDRP/联机说明.txt
 *.log
 *.bak
 *.pfx

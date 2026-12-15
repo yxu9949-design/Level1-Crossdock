@@ -1124,6 +1124,7 @@ public sealed partial class HdrpWalk : MonoBehaviour
             else Dismiss();
             return true;
         }
+        if(pairRun){if(paused&&Input.GetKeyDown(KeyCode.M))SetSessionMute(!muted);return paused;}
         if(overlay==Overlay.Console){ReadCommand();return true;}
         if(gate.Unlocked&&Input.GetKeyDown(KeyCode.F8))
         {
@@ -1360,7 +1361,8 @@ public sealed partial class HdrpWalk : MonoBehaviour
         chinese=uiFont && uiFont.HasCharacter('返');
         SetPause(false);
         var ticket=arriving;arriving=null;
-        if(ticket!=null)Receive(ticket);else ResumeEntry();
+        if(ticket!=null)Receive(ticket);else if(!LanPair.Active)ResumeEntry();
+        if(!leaving)PairBegin();
     }
 
     void PickSpawn()
@@ -1582,7 +1584,7 @@ public sealed partial class HdrpWalk : MonoBehaviour
     bool Pursued(){
         if(!inDepot||Dead)return false;
         foreach(var a in beasts)
-            if(a!=null&&a.mode==Drive.Chase&&a.fadeLeft<=0&&a.rig.root.gameObject.activeInHierarchy)return true;
+            if(a!=null&&a.mode==Drive.Chase&&a.fadeLeft<=0&&a.rig.root.gameObject.activeInHierarchy&&(!LanPair.Linked||a.chasingPeer!=LanPair.Owner))return true;
         return false;
     }
     void Adrenaline(){shift.fatigue=shift.recovery=0;shift.winded=false;}
@@ -1636,6 +1638,7 @@ public sealed partial class HdrpWalk : MonoBehaviour
     void RestartLevel()
     {
         if(restarting || !Dead)return;
+        if(pairRun&&inDepot){PairEnd("本次双人探索结束，请重新组队");return;}
         restarting=true;EndDropout();Save();AudioListener.pause=false;
         ReelTitle.Change(false);
     }
@@ -1761,6 +1764,7 @@ public sealed partial class HdrpWalk : MonoBehaviour
     void OnApplicationQuit(){if(body)Save();}
     void Update()
     {
+        if(PairFrame())return;
         if(CutFrame())return;
         if(!Dead&&Input.GetKeyDown(KeyCode.F2))ToggleView();
         if(Dead)
@@ -1779,7 +1783,10 @@ public sealed partial class HdrpWalk : MonoBehaviour
             return;
         }
         if(bagOpen&&(Input.GetKeyDown(KeyCode.Escape)||Input.GetKeyDown(KeyCode.F8))){BagView(false);return;}
-        if(HandleOverlay())return;
+        if(HandleOverlay()){
+            if(pairRun&&paused&&inDepot){NightTick(Mathf.Min(.06f,Time.deltaTime));if(Dead)SetPause(false);}
+            return;
+        }
         if(red.Blind){StepExposure(Time.deltaTime);echoes?.Tick(0);return;}
         PackControls(Mathf.Min(.06f,Time.deltaTime));
         if(Input.GetKeyDown(KeyCode.Tab)){pinSan=!pinSan;notice=0;}
@@ -3278,6 +3285,7 @@ public sealed partial class HdrpWalk
         if((hall||inDepot)&&Aligned(inDepot?Shutter:cuts[nearCut],2.25f)&&actionHint==null)
         {
             usingSeam=true;
+            if(inDepot&&pairRun){hold=0;actionHint=L("双人模式无法返回 Level 0","No return during co-op");return;}
             if(!inDepot&&!recording){actionHint=L("墙里有水滴声   /   按 V 查看","Listen through the wall  /  V");hold=0;return;}
             hold=use?Mathf.Clamp01(hold+dt/1.35f):0;
             actionHint=inDepot?L("按住 E  反向切出到 Level 0","Hold E   Return to Level 0"):
@@ -3451,8 +3459,9 @@ public sealed partial class HdrpWalk
         }
     }
     static bool forceFresh;
-    bool HasCheckpoint=>!forceFresh&&System.IO.File.Exists(CheckpointPath);
+    bool HasCheckpoint=>!LanPair.Active&&!forceFresh&&System.IO.File.Exists(CheckpointPath);
     void DiscardEntry(){
+        if(pairRun||LanPair.Active){deadClock=0;return;}
         forceFresh=true;deadClock=0;
         try{System.IO.File.Delete(CheckpointPath);}
         catch(Exception e){Debug.LogWarning("Clear entry: "+e.Message);}
@@ -3473,6 +3482,7 @@ public sealed partial class HdrpWalk
     }
     bool WriteCheckpoint()
     {
+        if(pairRun||LanPair.Active)return false;
         // Only called at spawn and after a validated inter-level transition.
         if(Drinking||Dead||practice||red.Inside||path.InSpur||motion.side||body.height<Stand-.01f||sanity.Points<=0)return false;
         string file=CheckpointPath;
@@ -4336,6 +4346,7 @@ public sealed partial class HdrpWalk
         if(!inDepot)return false;
         foreach(var target in panels){
             if(!Aligned(target,2.16f))continue;
+            if(pressed&&PairRequest(4,0,0,target-Yard))return true;
             usingSeam=true;hold=0;
             if(Has(CampNote|LogTape)&&!Has(Feed)){
                 actionHint=L("E  接通 08 转运闸门应急电源","E  Energize gate 08");
@@ -5235,6 +5246,7 @@ public sealed partial class HdrpWalk
             var at=loose[j].position+Vector3.up*(shift.floor[j].kind==1?.011f:.062f);
             if(!Aligned(at,2.1f)||Vector3.Dot((at-eye.transform.position).normalized,eye.transform.forward)<.87f)continue;
             int k=shift.floor[j].kind;actionHint=L("E  拾取  ·  ","E  Take  /  ")+ItemName(k);
+            if(tap&&PairRequest(2,j,k,shift.floor[j].pos))return true;
             if(tap&&PackOne(k,at)){
                 var t=loose[j];t.gameObject.SetActive(false);if(Application.isPlaying)Destroy(t.gameObject);else DestroyImmediate(t.gameObject);
                 loose.RemoveAt(j);shift.floor.RemoveAt(j);
@@ -5248,6 +5260,7 @@ public sealed partial class HdrpWalk
             string noun=c.style==0?L("工具箱","Toolbox"):c.style==1?L("储物柜","Locker"):L("补给箱","Cache");
             if((shift.openMask&(1<<i))==0){
                 actionHint=L("E  打开","E  Open ")+noun;
+                if(tap&&PairRequest(0,3*i,0,c.aim-Yard))return true;
                 if(tap){shift.openMask|=1<<i;HandEvent(0,c.aim);}
             }else if(c.angle<.95f)actionHint=L("翻找中…","Searching...");
             else{
@@ -5256,6 +5269,7 @@ public sealed partial class HdrpWalk
                 else{
                     int k=c.kinds[j];
                     actionHint=L("E  拾取 ","E  Pack ")+ItemName(k)+"    ·    B "+L("挎包","Bag");
+                    if(tap&&PairRequest(1,3*i+j,k,c.aim-Yard))return true;
                     if(tap&&PackOne(k,c.aim)){shift.takenMask|=1<<(3*i+j);c.stacks[j].gameObject.SetActive(false);}
                 }
             }
@@ -5301,6 +5315,7 @@ public sealed partial class HdrpWalk
         return true;
     }
     void DropPack(){
+        if(awaitLoot)return;
         if(!inDepot){Toast(L("请在 Level 1 放下物品","Drop in Level 1"));return;}
         if(shift.bag[selected]<=0||shift.floor.Count>=24)return;
         var p=transform.position+transform.forward*1.02f+Vector3.up*.53f;
@@ -5310,11 +5325,13 @@ public sealed partial class HdrpWalk
         }
         var spot=h.point-Yard+Vector3.up*.009f;
         foreach(var obj in shift.floor)if((obj.pos-spot).sqrMagnitude<.0196f){Toast(L("这里已有物品","Occupied"));return;}
+        if(PairRequest(3,0,selected,spot))return;
         shift.floor.Add(new Fallen{kind=selected,pos=spot});shift.bag[selected]--;
         loose.Add(FloorItem(selected,spot));
         BagView(false);HandEvent(1,h.point);
     }
     void Consume(int k){
+        if(awaitLoot)return;
         if(shift.bag[k]==0){Toast(L("包里没有","Out of ")+ItemName(k));return;}
         if(k==0){
             if(!inDepot){Toast(L("回到 Level 1 后饮用","Drink in Level 1"));return;}
@@ -5537,6 +5554,7 @@ public sealed partial class HdrpWalk
         }
     }
     sealed class Stalker{
+        public bool chasingPeer;public float wireYaw;
         public DoubleSkin doubleSkin;
         public readonly List<DetailBand> ranges=new List<DetailBand>();
         public bool distant;
@@ -5627,7 +5645,7 @@ public sealed partial class HdrpWalk
         var a=beasts[slot];int k=a.kind;
         if(!available[k])return;
         a.fadeLeft=0;
-        a.here=a.next=a.last=p;a.rig.root.localPosition=p;
+        a.chasingPeer=false;a.here=a.next=a.last=p;a.rig.root.localPosition=p;
         a.rig.root.localRotation=Quaternion.LookRotation(Flat(transform.position-Yard-p));
         a.think=slot<3?0:.013f*slot;a.beat=a.phase=0;a.step=.28f;a.wait=.7f;a.forget=0;a.contact=1.75f;
         a.strike=a.sway=a.posture=a.trail=a.visibleTime=0;
@@ -5680,23 +5698,27 @@ public sealed partial class HdrpWalk
     void Decide(Stalker a,float seconds){
         if(!available[a.kind])return;
         Vector3 you=transform.position-Yard;you.y=BasinBed(you);
+        bool away=PeerTarget(a,you);
+        if(away){you=peerGoal;you.y=BasinBed(you);}
+        bool sheltered=Sheltered&&!away;
         Vector3 delta=you-a.here;float dist=delta.magnitude;
         int k=a.kind;
-        bool line=!Sheltered&&dist<23&&Sight(a.here,you);
-        float sightRadius=k==0?20:k==1?(wantsTorch?12:7):a.mode==Drive.Chase?15f:6.2f;
+        bool line=!sheltered&&dist<23&&Sight(a.here,you);
+        float sightRadius=k==0?20:k==1?((away?peerTorch:wantsTorch)?12:7):a.mode==Drive.Chase?15f:6.2f;
         bool spotted=line&&dist<sightRadius&&
             (k!=1||dist<3||Vector3.Dot(a.rig.root.forward,Flat(delta))>.19f);
         bool beam=line&&BeamHolds(a,delta);
         a.forget-=seconds;
         a.trail-=seconds;
-        if(Sheltered&&a.mode!=Drive.Patrol&&a.mode!=Drive.Withdraw){a.mode=Drive.Patrol;a.goal=walks[3];}
-        if(k==1&&!spotted&&!Sheltered&&a.trail>0&&(a.mode==Drive.Search||a.mode==Drive.Ambush)&&(a.trailPoint-a.here).sqrMagnitude>1.5f){
+        if(sheltered&&a.mode!=Drive.Patrol&&a.mode!=Drive.Withdraw){a.mode=Drive.Patrol;a.goal=walks[3];}
+        if(k==1&&!spotted&&!sheltered&&a.trail>0&&(a.mode==Drive.Search||a.mode==Drive.Ambush)&&(a.trailPoint-a.here).sqrMagnitude>1.5f){
             a.mode=Drive.Investigate;a.last=a.trailPoint;a.forget=2.8f;a.trail=0;
         }
         if(a.mode==Drive.Withdraw&&a.forget<=0)a.mode=Drive.Patrol;
-        if(Tail(a,you,delta,dist,line))return;
+        if(!away&&Tail(a,you,delta,dist,line))return;
         if(a.mode!=Drive.Withdraw){
             if(spotted&&!beam){
+                a.chasingPeer=away;
                 if(a.mode!=Drive.Chase){
                     a.beat=1;
                     if(k==2){
@@ -5730,6 +5752,7 @@ public sealed partial class HdrpWalk
         if(beam)a.next=a.here;
     }
     bool BeamHolds(Stalker a,Vector3 toPlayer){
+        if(InPeerBeam(a))return true;
         if(a.kind!=0||!wantsTorch||!torch.enabled||toPlayer.sqrMagnitude>torch.range*torch.range)return false;
         var toFace=Yard+a.here+Vector3.up*1.57f-eye.transform.position;
         return Vector3.Dot(eye.transform.forward,toFace.normalized)>.946f&&Sight(a.here,transform.position-Yard);
@@ -6070,9 +6093,10 @@ public sealed partial class HdrpWalk
             CacheBox c=crates[i];
             if((shift.openMask&(1<<i))!=0&&c.angle<1){c.angle=Mathf.MoveTowards(c.angle,1,dt*2);DoorAngle(c);}
         }
-        PowerTick(dt);SprayTick(dt);SpatialTick(dt);
-        ArcTick(dt);ScheduleCast(dt);StockVisibility();AnswerSteps(dt);CheckAtlas(dt);
-        foreach(var a in beasts){MoveActor(a,dt);if(Dead)break;}
+        if(!PairFollower)PowerTick(dt);else biteGuard=Mathf.Max(0,biteGuard-dt);
+        SprayTick(dt);SpatialTick(dt);
+        ArcTick(dt);if(!PairFollower)ScheduleCast(dt);StockVisibility();AnswerSteps(dt);CheckAtlas(dt);
+        foreach(var a in beasts){if(PairFollower)PairActor(a,dt);else MoveActor(a,dt);if(Dead)break;}
         if(Pursued())Adrenaline();
     }
     void DrillActor(int k){
@@ -6399,7 +6423,7 @@ public sealed partial class HdrpWalk {
         if(!Has(LogTape))return L("10 装卸台  /  收听桌上的电台","10  /  Listen to the radio on the desk");
         if(!Has(Feed))return L("05 维修廊  /  接通应急柜","05  /  Reset a service breaker");
         if(!Has(Unlatched))return L("08 转运闸门  /  启动卷帘门","08  /  Raise the shutter");
-        return Has(GateCleared)?L("本段完成  /  可继续探索，01 可返回","Clear  /  Return at 01"):L("08  /  进入闸后交接区","08  /  Enter the transfer bay");
+        return Has(GateCleared)&&pairRun?L("本段完成  /  可继续探索","Clear  /  Free exploration"):Has(GateCleared)?L("本段完成  /  可继续探索，01 可返回","Clear  /  Return at 01"):L("08  /  进入闸后交接区","08  /  Enter the transfer bay");
     }
     int radioId;
     string RadioCaption(int index,int sample){
@@ -6452,6 +6476,7 @@ public sealed partial class HdrpWalk {
             hold=0;usingSeam=true;
             actionHint=Has(Feed)?L("E  升起 08 转运闸门","E  Raise gate 08"):NextTask();
             if(press&&Has(Feed)){
+                if(PairRequest(5,0,0,latch08))return true;
                 shift.route|=Unlatched;SpotNoise(4,Yard+latch08,.94f);notice=5;
             }
             return true;
@@ -6476,7 +6501,7 @@ public sealed partial class HdrpWalk {
     void ArcTick(float dt){
         var p=transform.position-Yard;
         AdvanceCaption(dt);helpClock-=dt;
-        if(Has(Unlatched)&&lift08<3.16f){
+        if(!PairFollower&&Has(Unlatched)&&lift08<3.16f){
             lift08=Mathf.MoveTowards(lift08,3.16f,dt*1.24f);
             GatePose();
             if(lift08>=3.16f){SpotNoise(0,Yard+latch08,.93f);}
@@ -6731,7 +6756,7 @@ public sealed partial class HdrpWalk {
     void AmbientTick(float dt,bool safe){
         if(eventId<0){
             if(safe||subtitleTime>0||bagOpen||Pursued()||(dramaTimer-=dt)>0)return;
-            int id=arcDice.Next(9);Vector3 p=transform.position-Yard;
+            int id=arcDice.Next(9);if(PairFollower&&id>=1&&id<=3)id=7;Vector3 p=transform.position-Yard;
             if((id==1||id==2)&&(p-P(31,0,55)).sqrMagnitude>24*24)id=4;
             if(id==3&&(p.z<42||shift.stage!=0))id=0;
             if(id==5&&!recording)id=8;
@@ -6892,6 +6917,7 @@ public sealed partial class HdrpWalk {
         saved.sanity.Tick(inDepot?Sanity.Zone.Depot:Sanity.Zone.Hall,0,false);
         MoveObserver(saved);notice=5;
         focal=eye.fieldOfView;land=.001f;LandShot(0);
+        if(LanPair.Active){Caption(L("LEVEL 1   /   已进入共享仓库","LEVEL 1  /  Shared warehouse"),3);return;}
         if(!practice){
             bool ok=WriteCheckpoint();
             Caption((inDepot?L("LEVEL 1   /   宜居地带 · "+District(),"LEVEL 1  /  "+District()):L("LEVEL 0   /   你又回来了","LEVEL 0   /   Again"))+
@@ -6905,6 +6931,7 @@ public sealed partial class HdrpWalk {
         else if(request==143)SwitchDrill(true);
     }
     void StartDrop(){
+        if(pairRun&&inDepot){hold=0;return;}
         if(leaving||drop>0||land>0)return;
         if(!inDepot)homePoint=ReturnPoint(nearCut);
         takeEye=eye.transform.localPosition;takeLook=eye.transform.localRotation;focal=eye.fieldOfView;
@@ -7320,7 +7347,7 @@ public sealed partial class HdrpWalk {
         }
         bool resume=Command(228,L("继续探索","Resume"),"ESC",true);
         bool back=practice&&Command(288,L("返回原探索","Return to run"),"");
-        bool tools=Command(practice?344:288,gate.Unlocked?L("作弊菜单","Practice"):L("输入指令","Console"),gate.Unlocked?"F8":"/");
+        bool tools=pairRun?Command(288,L("离开联机","Leave co-op"),""):Command(practice?344:288,gate.Unlocked?L("作弊菜单","Practice"):L("输入指令","Console"),gate.Unlocked?"F8":"/");
         bool exit=Command(practice?400:344,L("退出游戏","Quit"),"");
         float row=practice?475:430;
         Fill(x,y+row,505,1,Thread);
@@ -7347,10 +7374,10 @@ public sealed partial class HdrpWalk {
         Fill(x,y+778,505,1,Thread);
         TextAt(x,y+796,626,26,L("WASD 移动      Shift 快跑      Ctrl 蹲下      空格 跳跃      E 交互 / 侧身","WASD Move    Shift Run    Ctrl Duck    Space Jump    E Use / Squeeze"),16,Marginal);
         TextAt(x,y+829,650,26,L("V 录像机      F 手电      B 挎包      Tab 理智      F1 帧率      F2 画质","V Tape    F Torch    B Bag    Tab SAN    F1 Stats    F2 Quality"),16,Marginal);
-        TextAt(x,y+874,665,30,inDepot?L("R 换电池     G 收起杏仁水     01 卷帘门返回","R Battery     G Stow water     Return at 01"):L("按 V 寻找信号，靠近裂隙后按住 E。","V: trace signal. Hold E at the tear."),16,Brass);
+        TextAt(x,y+874,665,30,pairRun&&inDepot?L("双人探索中菜单不会暂停世界","Online play continues while the menu is open"):inDepot?L("R 换电池     G 收起杏仁水     01 卷帘门返回","R Battery     G Stow water     Return at 01"):L("按 V 寻找信号，靠近裂隙后按住 E。","V: trace signal. Hold E at the tear."),16,Brass);
         Fill(w-525,y+865,466,39,new Color(.015f,.015f,.012f,.50f));
-        TextAt(w-571,y+861,490,44,PictureMode+(practice?"":L("    /    进层时自动保存","    /    Entry autosave")),16,Chalk,TextAnchor.MiddleRight);
-        if(resume)SetPause(false);else if(back)ReturnToRun();else if(tools)OpenConsole(false);
+        TextAt(w-571,y+861,490,44,PictureMode+(pairRun?L("    /    双人 · 不存档","    /    Co-op · No save"):practice?"":L("    /    进层时自动保存","    /    Entry autosave")),16,Chalk,TextAnchor.MiddleRight);
+        if(resume)SetPause(false);else if(back)ReturnToRun();else if(tools){if(pairRun)PairEnd("已离开双人房间");else OpenConsole(false);}
         else if(exit){Save();Application.Quit();}
     }
     void FieldInventory(float w,float h){
@@ -7372,5 +7399,258 @@ public sealed partial class HdrpWalk {
         string desc=selected==0?L("理智 +35","SAN +35"):selected==1?L("更换手电电池","Refill flashlight"):selected==2?L("生命值 +46","Health +46"):L("饱食度 +45","Food +45");
         TextAt(x,h-95,270,40,desc,18,Brass);
         TextAt(x+237,h-95,663,40,L("滚轮 / 1–4 选择     右键 旋转     左键 / E 使用     Q 放下     B 收起","Wheel / 1–4 select    RMB rotate    Click / E use    Q drop    B close"),16,Marginal,TextAnchor.MiddleRight);
+    }
+}
+
+
+// Two trusted peers. The room creator arbitrates who got to Freight first.
+// Before both occupy Freight, no pose, item or actor stream crosses the wire.
+public sealed partial class HdrpWalk {
+    bool pairRun,pairLeaving,seenPeer,peerTorch,gotWorld,awaitLoot,peerCrouch;
+    int lootSeq,remoteSeq,lootOp,lootKind,remoteSpace;
+    float poseClock,worldClock,peerYaw,peerPitch,peerPace,peerStride,echoAfter=7;
+    Vector3 peerAt,peerGoal;
+    Transform companion;
+    Transform[] companionBones;
+    Stalker companionPose;
+    Light companionLamp;
+    AudioSource companionBoots;
+    int doorRowMask;
+    bool PairFollower=>pairRun&&inDepot&&!LanPair.Owner;
+    static void Vec(System.IO.BinaryWriter b,Vector3 p){b.Write(p.x);b.Write(p.y);b.Write(p.z);}
+    static float Scalar(System.IO.BinaryReader b,float lo,float hi){
+        float f=b.ReadSingle();if(!(f>=lo&&f<=hi))throw new System.IO.InvalidDataException();return f;
+    }
+    static Vector3 Place(System.IO.BinaryReader b)=>P(Scalar(b,-67,67),Scalar(b,-8,11),Scalar(b,-24,78));
+    static void RequirePair(bool valid){if(!valid)throw new System.IO.InvalidDataException();}
+    void PairBegin(){
+        pairRun=LanPair.Active;
+        if(!pairRun)return;
+        Application.runInBackground=true;
+        if(!inDepot)return;
+        if(available==null||!available[0]||!available[1]||!available[2]){
+            PairEnd("实体模型不完整，请完整解压同一版游戏");return;
+        }
+        LanPair.EnterDock();
+    }
+    void PairEnd(string why){
+        if(pairLeaving)return;
+        pairLeaving=leaving=true;LanPair.Close(why);
+        arriving=null;forceFresh=false;AudioListener.pause=false;AudioListener.volume=1;
+        UnityEngine.SceneManagement.SceneManager.LoadSceneAsync(ReelTitle.Leader,UnityEngine.SceneManagement.LoadSceneMode.Single);
+    }
+    bool PairFrame(){
+        if(!pairRun)return false;
+        if(pairLeaving||leaving)return true;
+        LanPair.Tick(this);
+        if(!LanPair.Active){PairEnd(LanPair.Notice);return true;}
+        float dt=Mathf.Min(Time.unscaledDeltaTime,.08f);
+        if(inDepot&&LanPair.Linked){
+            if((poseClock-=dt)<=0){
+                poseClock=.05f;
+                var w=LanPair.Begin(LanPair.Pose);
+                Vec(w,transform.position-Yard);w.Write(transform.eulerAngles.y);w.Write(pitch);
+                w.Write(wantsTorch&&!Drinking&&!bagOpen&&shift.battery>0);w.Write(body.height<1.56f);
+                w.Write((byte)Mathf.Clamp(8-CountPack(),0,8));w.Write((byte)shift.route);LanPair.Commit();
+            }
+            if(seenPeer)PairAvatar(dt);
+            if(LanPair.Owner&&(worldClock-=dt)<=0){worldClock=.10f;PairSendWorld();}
+        }
+        if(inDepot&&PairFollower&&!gotWorld)return true;
+        if(inDepot&&!Dead&&!paused&&land<=0&&drop<=0)PairEcho(dt);
+        return false;
+    }
+    void PairEcho(float dt){
+        if(sanity.Points>50||Sheltered||bagOpen||muted||red.Blind||Pursued())return;
+        if((echoAfter-=dt)>0)return;
+        echoAfter=sanity.Points<=10?5: sanity.Points<=25?10:19;
+        if(!echoFoot||!inDepot||soles==null||soles.Length==0)return;
+        echoFoot.transform.position=transform.position-transform.forward*3.2f+transform.right*1.7f;
+        echoFoot.pitch=.87f;echoFoot.PlayOneShot(soles[bootNoise.Next(6)],gait*.41f);
+        if(sanity.Points<=25&&eventId<0&&subtitleTime<=0)StartIncident(8);
+    }
+    void PairAvatar(float dt){
+        if(!companion){
+            companion=NodeAt(depot,"Second explorer",peerGoal);
+            var suit=kit.BorrowSuit(companion,out companionBones);
+            companionPose=new Stalker{kind=2,rig=new Puppet{root=companion},mode=Drive.Patrol,
+                doubleSkin=new DoubleSkin{bone=companionBones,interior=Array.Empty<PeelBand>(),
+                    suit=new PeelBand(suit,suit.sharedMesh,true,Mathf.Max(1,suit.sharedMesh.bounds.max.y))}};
+            companionBoots=Channel("Companion / boots",17);
+            var anchor=NodeAt(companion,"Second torch",P(.20f,1.37f,.29f));
+            var hd=anchor.gameObject.AddHDLight(LightType.Spot);
+            companionLamp=anchor.GetComponent<Light>();companionLamp.lightUnit=LightUnit.Candela;
+            companionLamp.range=14;companionLamp.spotAngle=35;companionLamp.intensity=265;
+            companionLamp.color=RGB(.94f,.964f,1);hd.EnableShadows(false);
+            peerAt=peerGoal;
+        }
+        var prev=peerAt;
+        peerAt=(peerGoal-prev).sqrMagnitude>25?peerGoal:Vector3.Lerp(prev,peerGoal,1-Mathf.Exp(-19*dt));
+        float travel=Vector3.Distance(prev,peerAt);
+        peerPace=Mathf.Lerp(peerPace,Mathf.Min(4.2f,travel/Mathf.Max(.001f,dt)),1-Mathf.Exp(-12*dt));
+        companion.localPosition=peerAt;
+        companion.localRotation=Quaternion.Slerp(companion.localRotation,Quaternion.Euler(0,peerYaw,0),1-Mathf.Exp(-21*dt));
+        UpdateDisguise(companionPose,dt,peerPace);
+        if(peerCrouch){companion.localScale=P(1,.71f,1);companionBones[1].localRotation*=Quaternion.Euler(12,0,0);}
+        companionLamp.enabled=peerTorch;
+        companionLamp.transform.localRotation=Quaternion.Euler(peerPitch,0,0);
+        companionBoots.transform.position=Yard+peerAt+Vector3.up*.18f;
+        if(travel<1)peerStride+=travel;
+        if(peerStride>(peerPace>2.85f?.95f:.77f)){
+            peerStride=0;
+            if(!muted)companionBoots.PlayOneShot(soles[(Flooded(peerAt)?6:0)+bootNoise.Next(6)],gait*.61f);
+            if(LanPair.Owner)Announce(Yard+peerAt,peerCrouch?2.2f:peerPace>2.85f?13:6.8f);
+        }
+    }
+    bool PeerTarget(Stalker a,Vector3 self){
+        if(!LanPair.Owner||!seenPeer||Refuge(peerGoal))return false;
+        float ds=(peerGoal-a.here).sqrMagnitude;
+        return ds<23*23&&Sight(a.here,peerGoal)&&(Sheltered||!Sight(a.here,self)||ds<(self-a.here).sqrMagnitude);
+    }
+    bool InPeerBeam(Stalker a){
+        if(!seenPeer||!LanPair.Owner||!peerTorch||a.kind!=0)return false;
+        var d=a.here-peerGoal;
+        return d.sqrMagnitude<14*14&&Vector3.Dot(Quaternion.Euler(peerPitch,peerYaw,0)*Vector3.forward,d.normalized)>.946f&&Sight(a.here,peerGoal);
+    }
+    void PairSendWorld(){
+        var w=LanPair.Begin(LanPair.World);
+        w.Write(shift.openMask);w.Write(shift.takenMask);w.Write(shift.route);
+        w.Write((byte)shift.stage);w.Write(shift.timer);w.Write(shift.branch);w.Write(serviceOff);
+        w.Write(lift08);w.Write(doorLift);w.Write(reverseTrip);w.Write((byte)(previousBank<0?6:previousBank%10));
+        int mask=0;
+        for(int i=0;i<rowLights.Count&&i<31;i++)if(rowLights[i].enabled)mask|=1<<i;
+        w.Write(mask);
+        w.Write((byte)shift.floor.Count);
+        foreach(var f in shift.floor){w.Write((byte)f.kind);Vec(w,f.pos);}
+        foreach(var a in beasts){
+            bool on=a.rig.root.gameObject.activeSelf;
+            w.Write(on);if(!on)continue;
+            Vec(w,a.here);w.Write(a.rig.root.localEulerAngles.y);
+            w.Write((byte)a.mode);w.Write(a.chasingPeer);w.Write(a.fadeLeft>0);
+        }
+        LanPair.Commit();
+    }
+    void PairWorld(System.IO.BinaryReader b){
+        RequirePair(PairFollower);
+        int open=b.ReadInt32(),taken=b.ReadInt32(),route=b.ReadInt32();
+        bool changed=!gotWorld||taken!=shift.takenMask;
+        shift.openMask=open;shift.takenMask=taken;shift.route|=route&31;
+        int stage=b.ReadByte();RequirePair(stage<=3);
+        shift.stage=stage;shift.timer=Scalar(b,-1,500);shift.branch=b.ReadBoolean();serviceOff=b.ReadBoolean();
+        float lift=Scalar(b,0,3.3f),door=Scalar(b,0,3.3f);
+        bool moved=!gotWorld||lift!=lift08||door!=doorLift;
+        lift08=lift;doorLift=door;
+        if(moved||gateStatus!=Has(Feed)){GatePose();gateStatus=Has(Feed);}
+        reverseTrip=b.ReadBoolean();int bank=b.ReadByte();RequirePair(bank<=6);
+        blackout=stage>=2?Mathf.Max(.01f,shift.timer):0;
+        Distribute(bank,!gotWorld);int mask=b.ReadInt32();
+        if(doorRowMask!=mask||!gotWorld){
+            doorRowMask=mask;
+            for(int i=0;i<rowLights.Count&&i<31;i++){
+                bool on=(mask&(1<<i))!=0;
+                rowLights[i].enabled=on;
+                foreach(var r in rowGlass)if(r&&Mathf.Abs(r.bounds.center.x-rowLights[i].transform.position.x)<3)r.enabled=on;
+            }
+        }
+        int count=b.ReadByte();RequirePair(count<=24);
+        while(shift.floor.Count>count){changed=true;shift.floor.RemoveAt(shift.floor.Count-1);}
+        for(int i=0;i<count;i++){
+            int kind=b.ReadByte();RequirePair(kind<4);var pos=Place(b);RequirePair(InsideDock(pos));
+            if(i>=shift.floor.Count)shift.floor.Add(new Fallen{kind=-1});
+            var f=shift.floor[i];if(f.kind!=kind||f.pos!=pos)changed=true;
+            f.kind=kind;f.pos=pos;
+        }
+        if(changed)ApplySupply();
+        foreach(var a in beasts){
+            bool live=b.ReadBoolean();
+            if(!live){if(a.rig.root.gameObject.activeSelf){a.rig.root.gameObject.SetActive(false);a.throat.Stop();}continue;}
+            var target=Place(b);float angle=Scalar(b,-1,361);int mode=b.ReadByte();RequirePair(mode<=(int)Drive.Ambush);
+            if(!a.rig.root.gameObject.activeSelf)ArriveActor(Array.IndexOf(beasts,a),target);
+            a.next=target;a.wireYaw=angle;a.mode=(Drive)mode;a.chasingPeer=b.ReadBoolean();a.fadeLeft=b.ReadBoolean()?.5f:0;
+        }
+        gotWorld=true;
+    }
+    bool gateStatus;
+    void PairActor(Stalker a,float dt){
+        if(!a.rig.root.gameObject.activeSelf)return;
+        var d=a.next-a.here;
+        float velocity=Mathf.Min(4.2f,d.magnitude*12f);
+        a.here=d.sqrMagnitude>16?a.next:Vector3.Lerp(a.here,a.next,1-Mathf.Exp(-15*dt));
+        var view=a.rig.root;
+        view.localPosition=a.here;view.localRotation=Quaternion.Slerp(view.localRotation,Quaternion.Euler(0,a.wireYaw,0),1-Mathf.Exp(-20*dt));
+        a.throat.transform.position=view.position+Vector3.up*(a.kind==1?.7f:1.55f);
+        a.contact-=dt;a.step-=dt;a.beat-=dt;
+        if(a.kind==0)SmileLight(a,a.fadeLeft>0?.21f:1);
+        else{
+            if(a.kind==1)RangeTick(a,(view.position-transform.position).sqrMagnitude);
+            if(a.kind==2){UpdateDisguise(a,dt,velocity);Lure(a,(view.position-transform.position).magnitude);}
+            a.rig.motion?.Tick(dt,velocity);ThreatPose(a,dt,(view.position-transform.position).magnitude);
+            if(a.step<=0&&velocity>.35f&&a.mode!=Drive.Stalk){
+                a.step=Mathf.Clamp(1.02f/velocity,.22f,.73f);
+                if(!muted)a.throat.PlayOneShot(soles[bootNoise.Next(6)],gait*.49f);
+            }
+            if(a.beat<=0&&a.mode==Drive.Chase){Growl(a);a.beat=4.3f;}
+        }
+        ResolveContact(a);
+    }
+    // type 0: open; 1: take slot; 2: take floor entry; 3: drop;
+    // 4: panel; 5: latch. Only one client transaction can be outstanding.
+    bool PairRequest(int op,int item,int kind,Vector3 at){
+        if(!PairFollower)return false;
+        if(awaitLoot||!gotWorld)return true;
+        if((op==1||op==2)&&CountPack()>=8){Toast(L("挎包已满","Bag full"));return true;}
+        var w=LanPair.Begin(LanPair.Request);w.Write(++lootSeq);w.Write((byte)op);w.Write(item);w.Write(kind);Vec(w,at);
+        LanPair.Commit();awaitLoot=true;lootOp=op;lootKind=kind;return true;
+    }
+    bool PairResolve(int op,int item,int kind,Vector3 pt){
+        if(!seenPeer||!InsideDock(peerGoal)||kind<0||kind>3)return false;
+        bool Near(Vector3 p)=>Vector3.Distance(p,peerGoal+Vector3.up*1.35f)<=3.15f;
+        if(op==0||op==1){
+            if(item<0||item>=3*crates.Count)return false;
+            int slot=item/3,j=item%3;var c=crates[slot];
+            if(!Near(c.aim-Yard))return false;
+            if(op==0){shift.openMask|=1<<slot;HandEvent(0,c.aim);return true;}
+            if(remoteSpace<1||j>=c.kinds.Length||c.kinds[j]!=kind||(shift.openMask&(1<<slot))==0||(shift.takenMask&(1<<item))!=0)return false;
+            shift.takenMask|=1<<item;c.stacks[j].gameObject.SetActive(false);HandEvent(1,c.aim);return true;
+        }
+        if(op==2){
+            if(remoteSpace<1||!Near(pt))return false;
+            int i=shift.floor.FindIndex(f=>f.kind==kind&&(pt-f.pos).sqrMagnitude<.00001f);
+            if(i<0)return false;
+            shift.floor.RemoveAt(i);Destroy(loose[i].gameObject);loose.RemoveAt(i);HandEvent(1,Yard+pt);return true;
+        }
+        if(op==3){
+            if(!Near(pt)||!InsideDock(pt)||shift.floor.Count>=24||shift.floor.Exists(f=>(f.pos-pt).sqrMagnitude<.0196f))return false;
+            shift.floor.Add(new Fallen{kind=kind,pos=pt});loose.Add(FloorItem(kind,pt));return true;
+        }
+        if(op==4){
+            if(!panels.Exists(x=>Near(x-Yard)))return false;
+            if(Has(CampNote|LogTape)&&!Has(Feed)){shift.route|=Feed;shift.branch=blackout>0;serviceOff=false;GatePose();}
+            else if(blackout>0){shift.branch=true;serviceOff=false;}else ServicePower(!serviceOff);
+            Distribute(blackout>0?0:6,true);return true;
+        }
+        if(op==5&&Has(Feed)&&Near(latch08)){shift.route|=Unlatched;return true;}
+        return false;
+    }
+    internal void PairReceive(byte kind,System.IO.BinaryReader b){
+        if(kind==LanPair.Pose){
+            peerGoal=Place(b);peerYaw=Scalar(b,-1,361);peerPitch=Scalar(b,-100,100);
+            peerTorch=b.ReadBoolean();peerCrouch=b.ReadBoolean();remoteSpace=b.ReadByte();RequirePair(remoteSpace<=8);
+            int report=b.ReadByte();if(LanPair.Owner)shift.route|=report&(CampNote|LogTape|GateCleared);
+            seenPeer=true;
+        }else if(kind==LanPair.World)PairWorld(b);
+        else if(kind==LanPair.Request){
+            RequirePair(LanPair.Owner);
+            int id=b.ReadInt32();int op=b.ReadByte();int index=b.ReadInt32();int what=b.ReadInt32();var spot=Place(b);
+            RequirePair(id==remoteSeq+1);remoteSeq=id;
+            bool ok=PairResolve(op,index,what,spot);
+            var w=LanPair.Begin(LanPair.Receipt);w.Write(id);w.Write(ok);LanPair.Commit();worldClock=0;
+        }else{
+            RequirePair(awaitLoot&&b.ReadInt32()==lootSeq);
+            awaitLoot=false;
+            if(!b.ReadBoolean()){Toast(L("物资或设备状态已改变","State changed"));return;}
+            if(lootOp==1||lootOp==2)PackOne(lootKind,transform.position);
+            if(lootOp==3){shift.bag[lootKind]--;if(bagOpen)BagView(false);Toast(L("物品已放下","Dropped"));}
+        }
     }
 }
