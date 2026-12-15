@@ -2611,6 +2611,14 @@ public sealed partial class HdrpWalk : MonoBehaviour
         float scale=HudScale;
         GUI.matrix=Matrix4x4.Scale(new Vector3(scale,scale,1));
         float w=Screen.width/scale,h=Screen.height/scale;
+        if(pairRun&&LanPair.Recovering){
+            int left=LanPair.Left;
+            Fill(0,0,w,h,new Color(.012f,.009f,.006f,.62f));
+            TextAt(w*.5f-390,h*.44f,780,54,L("信号中断  /  正在恢复连接","SIGNAL LOST  /  RECONNECTING"),29,Amber,TextAnchor.MiddleCenter);
+            TextAt(w*.5f-440,h*.44f+56,880,44,L("已保留现场   ","Room held   ")+(left/60)+":"+(left%60).ToString("00")+
+                L("     R  立即重试     ESC  离开联机","     R  Retry     ESC  Leave"),20,Color.white,TextAnchor.MiddleCenter);
+            GUI.matrix=matrix;return;
+        }
         if(CutMask(w,h)){GUI.matrix=matrix;return;}
         if(!paused&&Time.unscaledTime<displayHint){
             Fill(w*.5f-177,h-207,354,40,new Color(.025f,.023f,.018f,.78f));
@@ -2620,6 +2628,10 @@ public sealed partial class HdrpWalk : MonoBehaviour
         if(!paused&&!red.Blind)VitalPanel();
         if(!paused&&monitor)
         {
+            if(pairRun){
+                Fill(w-319,96,295,143,new Color(0,0,0,.58f));
+                TextAt(w-313,97,283,141,netLabel,16,Amber,TextAnchor.MiddleCenter);
+            }
             Fill(w-319,20,295,76,new Color(0,0,0,.53f));
             TextAt(w-310,22,272,68,(GraphicsSettings.currentRenderPipeline is HDRenderPipelineAsset?"HDRP":"CHECK")+"    "+Screen.width+" x "+Screen.height+
                 "\nTAA  |  "+(recording?"TAPE":"EYE")+"  |  "+(fps>0?fps.ToString("0.0")+" FPS":"..."),18,Color.white,TextAnchor.MiddleCenter);
@@ -5749,7 +5761,7 @@ public sealed partial class HdrpWalk
         bool hunt=a.mode==Drive.Chase;
         d.change=Mathf.MoveTowards(d.change,hunt?1:0,dt/(hunt?.72f:1.1f));
         float t=Ease01(d.change);
-        d.suit.Set(Mathf.InverseLerp(.13f,1,t));
+        d.suit?.Set(Mathf.InverseLerp(.13f,1,t));
         foreach(var band in d.interior)band.Set(Mathf.InverseLerp(0,.85f,t));
         // The disguise is player height; only the unveiled creature reaches 1.5x.
         a.rig.root.localScale=Vector3.one*(1+.5f*Ease01(Mathf.InverseLerp(.28f,1,t)));
@@ -5774,7 +5786,11 @@ public sealed partial class HdrpWalk
         }
     }
     sealed class Stalker{
-        public bool chasingPeer;public float wireYaw;
+        public bool chasingPeer;
+        public readonly MotionLine wire=new MotionLine();
+        public Vector3 routeGoal;
+        public float travelRate,blockedTime,animationDebt,detour;
+        public Renderer[] display;
         public DoubleSkin doubleSkin;
         public readonly List<DetailBand> ranges=new List<DetailBand>();
         public bool distant;
@@ -5864,6 +5880,7 @@ public sealed partial class HdrpWalk
     void ArriveActor(int slot,Vector3 p){
         var a=beasts[slot];int k=a.kind;
         if(!available[k])return;
+        a.wire.Clear();a.travelRate=a.animationDebt=a.blockedTime=a.detour=0;a.routeGoal=Vector3.one*999;
         a.fadeLeft=0;
         a.chasingPeer=false;a.here=a.next=a.last=p;a.rig.root.localPosition=p;
         a.rig.root.localRotation=Quaternion.LookRotation(Flat(transform.position-Yard-p));
@@ -5909,11 +5926,37 @@ public sealed partial class HdrpWalk
             if(a==null||!a.rig.root.gameObject.activeSelf||a.mode==Drive.Chase&&a.kind!=1||a.mode==Drive.Withdraw||a.kind==0)continue;
             if(a.mode==Drive.Stalk)continue;
             var p=at-Yard;
-            float hearing=(a.kind==1?1.5f:.73f)*radius*(Sight(a.here,p)?1:.47f);
+            float limit=(a.kind==1?1.5f:.73f)*radius;
+            if((p-a.here).sqrMagnitude>limit*limit)continue;
+            float hearing=limit*(Sight(a.here,p)?1:.47f);
             if((p-a.here).sqrMagnitude>hearing*hearing)continue;
             if(a.kind==1){a.trail=7;a.trailPoint=p;if(a.mode==Drive.Chase)continue;}
             p.y=BasinBed(p);a.last=p;a.mode=Drive.Investigate;a.forget=4.7f;a.think=0;
         }
+    }
+    // If the nearest graph node is behind a corner, try reachable side steps.
+    // Never move through walls, interrupt a wait / ambush or unfreeze a smile.
+    void RecoverPath(Stalker a,float dt,float speed){
+        a.detour=Mathf.Max(0,a.detour-dt);
+        if(speed>.09f||a.wait>0||a.strike>0||a.mode==Drive.Stalk||
+           (a.routeGoal-a.here).sqrMagnitude<1.5f||a.routeGoal.x>100){a.blockedTime=0;return;}
+        a.blockedTime+=dt;
+        if(a.blockedTime<.46f||walkMap==null)return;
+        a.blockedTime=0;
+        float best=float.MaxValue;Vector3 choice=a.here;
+        int mid=TileId(a.here);
+        for(int z=-2;z<=2;z++)for(int x=-2;x<=2;x++){
+            int i=mid+x+NX*z;
+            if(i<=0||i>=walkMap.Length||walkMap[i]==0)continue;
+            Vector3 pt=Tile(i);
+            float score=(pt-a.routeGoal).sqrMagnitude;
+            if(score>=best||(pt-a.here).sqrMagnitude<.3f||!ClearPath(a.here,pt))continue;
+            best=score;choice=pt;
+        }
+        if(best<float.MaxValue){a.next=choice;a.detour=.43f;}
+        else if(a.mode==Drive.Ambush||a.mode==Drive.Search)a.forget=0;
+        else if(a.mode==Drive.Patrol)a.goal=walks[weatherDice.Next(walks.Length)];
+        a.think=0;
     }
     void Decide(Stalker a,float seconds){
         if(!available[a.kind])return;
@@ -5968,6 +6011,13 @@ public sealed partial class HdrpWalk
         if(a.mode==Drive.Patrol&&(a.here-a.goal).sqrMagnitude<1.4f)a.goal=walks[weatherDice.Next(walks.Length)];
         Vector3 dest=a.mode==Drive.Chase||a.mode==Drive.Investigate?a.last:a.goal;
         dest.y=BasinBed(dest);
+        if(pairRun&&a.kind!=0&&!beam){
+            // Keep a validated waypoint until it is near or the target turns.
+            if(a.detour>0)return;
+            if((a.routeGoal-dest).sqrMagnitude<.4f&&(a.next-a.here).sqrMagnitude>1.35f&&
+                a.blockedTime<.16f&&ClearPath(a.here,a.next))return;
+            a.routeGoal=dest;
+        }
         if(!Route(a.here,dest,out a.next)){a.next=a.here;a.goal=walks[weatherDice.Next(walks.Length)];}
         if(beam)a.next=a.here;
     }
@@ -6004,12 +6054,40 @@ public sealed partial class HdrpWalk
         bruise=1;notice=4;Growl(a);
         Toast(L("被猎犬咬伤了  ·  按住 Shift 跑开，安全后按 B 包扎","Bitten  /  Hold Shift to run, then B for bandages"));
     }
+    float AnimationStep(Stalker a,float dt,float square){
+        if(!pairRun||square<100||a.strike>0){float d=dt+a.animationDebt;a.animationDebt=0;return d;}
+        if(a.display==null)a.display=a.rig.root.GetComponentsInChildren<Renderer>(true);
+        a.animationDebt+=dt;
+        bool visible=false;
+        foreach(var r in a.display)if(r&&r.isVisible){visible=true;break;}
+        if(!visible&&a.animationDebt<.0833f)return 0;
+        float step=a.animationDebt;a.animationDebt=0;return step;
+    }
+    void StridePose(Stalker a,float dt,float speed,Vector3 rel){
+        var head=a.rig.root;int k=a.kind;
+        if(a.rig.motion!=null)a.rig.motion.Tick(dt,speed);
+        else if(k!=0){
+        a.phase+=dt*(1.3f+speed*(k==1?4.32f:3.55f));
+        float walk=Mathf.Sin(a.phase)*Mathf.Clamp01(speed);
+        head.localPosition=a.here+Vector3.up*(.026f*Mathf.Abs(walk));
+        a.rig.Turn("frontL",walk*(k==1?18:21),0,k==2?4:0);a.rig.Turn("frontR",-walk*(k==1?18:21),0,k==2?-4:0);
+        a.rig.Turn("rearL",-walk*26);a.rig.Turn("rearR",walk*26);
+        a.rig.Turn("crown",k==2?9:0,Mathf.Cos(a.phase*.84f)*8,(k==2&&rel.sqrMagnitude<41?38:6)*Mathf.Sin(a.phase*.39f));
+        if(k==1)a.rig.Turn("crown",3+7*Mathf.Sin(a.phase*.54f),9*Mathf.Cos(a.phase*.83f),4*walk);
+        }
+        if(k!=0)ThreatPose(a,dt,rel.magnitude);
+    }
     void MoveActor(Stalker a,float dt){
         if(!available[a.kind]||!a.rig.root.gameObject.activeSelf)return;
+        Vector3 previous=a.here;
         int k=a.kind;
         if(a.fadeLeft<=0){a.think-=dt;a.contact-=dt;a.step-=dt;a.wait-=dt;a.beat-=dt;}
         var head=a.rig.root;
-        if(a.fadeLeft<=0&&a.think<=0){Decide(a,.18f);a.think=.18f;if(Dead)return;}
+        if(a.fadeLeft<=0&&a.think<=0){
+            Decide(a,.18f);
+            a.think=pairRun?Mathf.Max(.025f,a.think+.18f):.18f;
+            if(Dead)return;
+        }
         var d=a.next-a.here;var rel=transform.position-Yard-a.here;
         if(k==0){
             if(a.fadeLeft>0){
@@ -6042,6 +6120,10 @@ public sealed partial class HdrpWalk
             dest.y=BasinBed(dest);
             if(!Refuge(dest)&&ClearPath(a.here,dest))a.here=dest;else speed=0;
         }
+        if(pairRun&&k!=0&&dt>0){
+            speed=Mathf.Min(4.2f,Vector3.Distance(a.here,previous)/dt);
+            RecoverPath(a,dt,speed);
+        }
         if(k==2)UpdateDisguise(a,dt,speed);
         ResolveContact(a);
         if(Dead)return;
@@ -6055,17 +6137,8 @@ public sealed partial class HdrpWalk
             head.localRotation=Quaternion.RotateTowards(head.localRotation,Quaternion.LookRotation(Flat(d)),dt*282);
         }
         head.localPosition=a.here;
-        if(a.rig.motion!=null)a.rig.motion.Tick(dt,speed);
-        else if(k!=0){
-        a.phase+=dt*(1.3f+speed*(k==1?4.32f:3.55f));
-        float walk=Mathf.Sin(a.phase)*Mathf.Clamp01(speed);
-        head.localPosition=a.here+Vector3.up*(.026f*Mathf.Abs(walk));
-        a.rig.Turn("frontL",walk*(k==1?18:21),0,k==2?4:0);a.rig.Turn("frontR",-walk*(k==1?18:21),0,k==2?-4:0);
-        a.rig.Turn("rearL",-walk*26);a.rig.Turn("rearR",walk*26);
-        a.rig.Turn("crown",k==2?9:0,Mathf.Cos(a.phase*.84f)*8,(k==2&&rel.sqrMagnitude<41?38:6)*Mathf.Sin(a.phase*.39f));
-        if(k==1)a.rig.Turn("crown",3+7*Mathf.Sin(a.phase*.54f),9*Mathf.Cos(a.phase*.83f),4*walk);
-        }
-        if(k!=0)ThreatPose(a,dt,rel.magnitude);
+        float poseStep=AnimationStep(a,dt,rel.sqrMagnitude);
+        if(poseStep>0)StridePose(a,poseStep,speed,rel);
         a.throat.transform.position=head.position+Vector3.up*(k==1?.7f:1.54f);
         if(a.beat<=0){if(k!=2||a.mode==Drive.Chase)Growl(a);a.beat=3.1f+(float)weatherDice.NextDouble()*2.8f;}
         if(k!=0&&a.mode!=Drive.Stalk&&a.step<=0&&speed>.3f){
@@ -6322,7 +6395,8 @@ public sealed partial class HdrpWalk
         if(!PairFollower)PowerTick(dt);else biteGuard=Mathf.Max(0,biteGuard-dt);
         SprayTick(dt);SpatialTick(dt);
         ArcTick(dt);if(!PairFollower)ScheduleCast(dt);StockVisibility();AnswerSteps(dt);CheckAtlas(dt);
-        foreach(var a in beasts){if(PairFollower)PairActor(a,dt);else MoveActor(a,dt);if(Dead)break;}
+        float actorDt=pairRun&&dt>0?Mathf.Clamp(Time.deltaTime,dt,.12f):dt;
+        foreach(var a in beasts){if(PairFollower)PairActor(a,actorDt);else MoveActor(a,actorDt);if(Dead)break;}
         if(Pursued())Adrenaline();
     }
     void DrillActor(int k){
@@ -6766,7 +6840,7 @@ public sealed partial class HdrpWalk {
         foreach(var b in a.rig.motion.bones)a.rig.joints[b.name]=b;
     }
     void SmileLight(Stalker a,float strength){
-        if(a.face==null)return;
+        if(a.face==null||pairRun&&strength==a.luminance&&strength>0)return;
         a.luminance=strength;
         for(int i=0;i<a.face.Length;i++){
             var c=a.tint[i]*strength;c.a=a.tint[i].a;
@@ -6813,6 +6887,7 @@ public sealed partial class HdrpWalk {
             bone.rotation=frame*Quaternion.Euler(bend,yaw,roll)*Quaternion.Inverse(frame)*bone.rotation;
         }
         if(a.rig.motion==null){
+            if(pairRun&&grip==0&&hit==0&&coil==0&&s==0)return;
             a.rig.Turn("frontL",-55*hit,0,14*grip);a.rig.Turn("frontR",-68*grip,0,-18*hit);
             a.rig.Turn("crown",s*21+coil*12-14*hit,12*w*s,9*grip);return;
         }
@@ -7678,34 +7753,178 @@ public sealed partial class HdrpWalk {
     }
     void PairEnd(string why){
         if(pairLeaving)return;
-        pairLeaving=leaving=true;LanPair.Close(why);
+        pairLeaving=leaving=true;LanPair.Leave();LanPair.Close(why);
         arriving=null;forceFresh=false;AudioListener.pause=false;AudioListener.volume=1;
         UnityEngine.SceneManagement.SceneManager.LoadSceneAsync(ReelTitle.Leader,UnityEngine.SceneManagement.LoadSceneMode.Single);
+    }
+    // Render a short timeline of actual samples, rather than chasing the last
+    // received transform each frame. Clock offset is estimated independently on
+    // the two PCs. Extrapolation is bounded and never affects AI pathfinding.
+    sealed class MotionLine {
+        const int N=12;
+        readonly Vector3[] at=new Vector3[N];
+        readonly float[] time=new float[N],yaw=new float[N];
+        int end,count;
+        float offset,last;
+        public bool HasData=>count>0;
+        public void Clear(){count=0;end=0;}
+        public void Push(float t,Vector3 p,float angle){
+            if(count>0&&(t-time[end]>.65f||t<time[end]||(at[end]-p).sqrMagnitude>12.25f))Clear();
+            if(count==0){offset=Time.unscaledTime-t;last=t;}
+            else {
+                offset=Mathf.Min(offset+.00035f,Time.unscaledTime-t);
+                if(t==time[end]){at[end]=p;yaw[end]=angle;return;}
+            }
+            end=(end+1)%N;at[end]=p;time[end]=t;yaw[end]=angle;
+            count=Mathf.Min(count+1,N);
+        }
+        public Vector3 Read(float lag,out float face,out float pace){
+            face=yaw[end];pace=0;
+            if(count<2)return at[end];
+            float target=Time.unscaledTime-offset-lag;
+            last=Mathf.Max(last,Mathf.Min(target,time[end]+.065f));
+            int b=end,a=(end+N-1)%N;
+            for(int i=2;i<count&&time[a]>last;i++){b=a;a=(a+N-1)%N;}
+            float gap=Mathf.Max(.001f,time[b]-time[a]);
+            float blend=Mathf.Clamp((last-time[a])/gap,0,1);
+            face=Mathf.LerpAngle(yaw[a],yaw[b],blend);
+            Vector3 velocity=Vector3.ClampMagnitude((at[b]-at[a])/gap,5.5f);
+            if(target<time[end]+.095f)pace=velocity.magnitude;
+            return Vector3.Lerp(at[a],at[b],blend)+velocity*Mathf.Clamp(last-time[b],0,.065f);
+        }
+    }
+    readonly MotionLine playerLine=new MotionLine();
+    float actorClock,refreshClock,poseIdle,lastPitch,lastYaw,statsClock;
+    int pairEpoch,requestIndex,cachedBag=-1,cacheRoute,cacheOpen,cacheTaken,cacheStage,cacheBank;
+    bool fullWorld,poseReady,lastCrouch,lastLamp,cacheOff,cacheBranch,cacheReverse;
+    float cacheLift,cacheDoor;
+    Vector3 requestAt,lastSent;
+    string netLabel="";
+    float lastActorAt,peerReceivedAt;
+    readonly float[] frameCosts=new float[180],orderedCosts=new float[180];
+    int costIndex,costCount;
+    void ReadPerformance(float dt){
+        frameCosts[costIndex]=Time.unscaledDeltaTime*1000;
+        costIndex=(costIndex+1)%frameCosts.Length;
+        costCount=Mathf.Min(costCount+1,frameCosts.Length);
+        if((statsClock-=dt)>0)return;
+        statsClock=.5f;Array.Copy(frameCosts,orderedCosts,costCount);Array.Sort(orderedCosts,0,costCount);
+        float p95=orderedCosts[Mathf.Max(0,Mathf.CeilToInt(costCount*.95f)-1)];
+        string state=!inDepot?"L0":LanPair.Owner?"SIM":lastActorAt>0?"AI "+Mathf.RoundToInt((Time.unscaledTime-lastActorAt)*1000)+"ms":"SYNC";
+        netLabel=LanPair.Summary+"\nP95 "+p95.ToString("0.0")+" ms    "+state;
+    }
+    int floorSent=-1;
+    readonly Vector3[] floorWas=new Vector3[24];
+    readonly int[] kindWas=new int[24];
+    bool FloorChanged(){
+        if(shift.floor.Count!=floorSent)return true;
+        for(int i=0;i<floorSent;i++)
+            if(shift.floor[i].kind!=kindWas[i]||shift.floor[i].pos!=floorWas[i])return true;
+        return false;
+    }
+    void SendPose(bool force){
+        Vector3 pos=transform.position-Yard;
+        bool lamp=wantsTorch&&!Drinking&&!bagOpen&&shift.battery>0,low=body.height<1.56f;
+        float angle=transform.eulerAngles.y;
+        int bag=shift.chalkSpent;
+        foreach(int n in shift.bag)bag=(bag<<4)|n;
+        bool load=force||!poseReady||bag!=cachedBag||poseRoute!=shift.route;
+        if(!load&&poseIdle>0&&lastCrouch==low&&lamp==lastLamp&&(pos-lastSent).sqrMagnitude<.000016f&&
+            Mathf.Abs(Mathf.DeltaAngle(angle,lastYaw))<.16f&&Mathf.Abs(pitch-lastPitch)<.16f)return;
+        poseReady=true;lastCrouch=low;lastLamp=lamp;lastSent=pos;lastPitch=pitch;lastYaw=angle;poseIdle=.36f;
+        if(load){
+            // Inventory reports are reliable ordering barriers, not replaceable poses.
+            var bagReport=LanPair.Begin(LanPair.Pack);
+            bagReport.Write((byte)Mathf.Clamp(8-CountPack(),0,8));bagReport.Write((byte)shift.route);
+            foreach(int n in shift.bag)bagReport.Write((byte)n);
+            bagReport.Write((byte)shift.chalkSpent);LanPair.Commit();
+            cachedBag=bag;poseRoute=shift.route;
+        }
+        var w=LanPair.Begin(LanPair.Pose);
+        w.Write(Time.unscaledTime);Vec(w,pos);w.Write(angle);w.Write(pitch);w.Write(lamp);w.Write(low);LanPair.Commit();
+    }
+    int poseRoute;
+    void RepeatRequest(){
+        var w=LanPair.Begin(LanPair.Request);
+        w.Write(lootSeq);w.Write((byte)lootOp);w.Write(requestIndex);w.Write(lootKind);Vec(w,requestAt);LanPair.Commit();
     }
     bool PairFrame(){
         if(!pairRun)return false;
         if(pairLeaving||leaving)return true;
         LanPair.Tick(this);
         if(!LanPair.Active){PairEnd(LanPair.Notice);return true;}
-        float dt=Mathf.Min(Time.unscaledDeltaTime,.08f);
+        if(LanPair.Recovering){
+            if(Input.GetKeyDown(KeyCode.Escape))PairEnd("已离开双人房间");
+            else if(Input.GetKeyDown(KeyCode.R))LanPair.RetryNow();
+            return true; // No simulation, damage, item timers or level transition.
+        }
+        float dt=Mathf.Min(Time.unscaledDeltaTime,.12f);
+        if(pairEpoch!=LanPair.Epoch){
+            pairEpoch=LanPair.Epoch;gotPeerFrame=seenPeer=gotWorld=poseReady=false;awaitingActors=inDepot&&PairFollower&&LanPair.Linked;
+            playerLine.Clear();peerPace=peerStride=0;actorClock=worldClock=poseClock=0;
+            foreach(var a in beasts)if(a!=null)a.wire.Clear();
+            if(companion)companion.gameObject.SetActive(false);
+            Caption(L("连接已恢复，继续探索","Reconnected"),2.4f);
+        }
+        if(monitor)ReadPerformance(dt);
         if(inDepot&&LanPair.Linked){
-            if((poseClock-=dt)<=0){
-                poseClock=.05f;
-                var w=LanPair.Begin(LanPair.Pose);
-                Vec(w,transform.position-Yard);w.Write(transform.eulerAngles.y);w.Write(pitch);
-                w.Write(wantsTorch&&!Drinking&&!bagOpen&&shift.battery>0);w.Write(body.height<1.56f);
-                w.Write((byte)Mathf.Clamp(8-CountPack(),0,8));w.Write((byte)shift.route);
-                foreach(int qty in shift.bag)w.Write((byte)qty);
-                w.Write((byte)shift.chalkSpent);LanPair.Commit();
+            bool first=!gotPeerFrame;
+            if(first){
+                gotPeerFrame=true;fullWorld=sendTrail=true;
+                poseClock=worldClock=actorClock=0;
+                SendPose(true);
+                if(PairFollower&&awaitLoot)RepeatRequest();
             }
+            poseIdle-=dt;
+            if((poseClock-=dt)<=0){poseClock=Mathf.Max(0,poseClock+1f/30);SendPose(false);}
             if(seenPeer)PairAvatar(dt);
-            if(!gotPeerFrame){sendTrail=true;gotPeerFrame=true;}
-            if(LanPair.Owner&&(worldClock-=dt)<=0){worldClock=.10f;PairSendWorld();}
+            if(LanPair.Owner){
+                refreshClock-=dt;
+                if((worldClock-=dt)<=0||sendTrail){
+                    worldClock=.1f;
+                    if(refreshClock<=0||fullWorld){fullWorld=sendTrail=true;refreshClock=4;}
+                    PairSendWorld();
+                }
+                if((actorClock-=dt)<=0){
+                    actorClock=Mathf.Max(0,actorClock+.05f);SendActors(first);
+                }
+            }
         }
         if(!LanPair.Linked)gotPeerFrame=false;
-        if(inDepot&&PairFollower&&!gotWorld)return true;
+        if(inDepot&&PairFollower&&(!gotWorld||awaitingActors))return true;
         if(inDepot&&!Dead&&!paused&&land<=0&&drop<=0)PairEcho(dt);
         return false;
+    }
+    bool liveActors,awaitingActors;
+    void SendActors(bool force){
+        int mask=0;
+        for(int i=0;i<beasts.Length;i++)if(beasts[i].rig.root.gameObject.activeSelf)mask|=1<<i;
+        if(mask==0&&!liveActors&&!force)return;
+        liveActors=mask!=0;
+        var w=LanPair.Begin(LanPair.Actors);w.Write(Time.unscaledTime);w.Write((ushort)mask);
+        for(int i=0;i<beasts.Length;i++)if((mask&(1<<i))!=0){
+            var a=beasts[i];Vec(w,a.here);w.Write(a.rig.root.localEulerAngles.y);
+            w.Write((byte)a.mode);w.Write(a.chasingPeer);w.Write(a.fadeLeft>0);
+            w.Write(a.strike);if(a.strike>0)Vec(w,a.aim);
+        }
+        LanPair.Commit();
+    }
+    void ReadActors(System.IO.BinaryReader b){
+        RequirePair(PairFollower);
+        float t=Scalar(b,0,100000000f);int mask=b.ReadUInt16();
+        awaitingActors=false;lastActorAt=mask!=0?Time.unscaledTime:0;
+        for(int i=0;i<beasts.Length;i++){
+            var a=beasts[i];
+            if((mask&(1<<i))==0){
+                if(a.rig.root.gameObject.activeSelf){a.rig.root.gameObject.SetActive(false);a.throat.Stop();a.wire.Clear();}
+                continue;
+            }
+            var target=Place(b);float angle=Scalar(b,-1,361);int mode=b.ReadByte();RequirePair(mode<=(int)Drive.Ambush);
+            if(!a.rig.root.gameObject.activeSelf)ArriveActor(i,target);
+            a.next=target;a.wire.Push(t,target,angle);a.mode=(Drive)mode;a.chasingPeer=b.ReadBoolean();a.fadeLeft=b.ReadBoolean()?.5f:0;
+            float strike=Scalar(b,0,1.1f);
+            if(strike>0){a.aim=Place(b);a.strike=strike;}
+        }
     }
     void PairEcho(float dt){
         if(shift.calm>0||sanity.Points>50||Sheltered||bagOpen||muted||red.Blind||Pursued())return;
@@ -7721,8 +7940,9 @@ public sealed partial class HdrpWalk {
             companion=NodeAt(depot,"Second explorer",peerGoal);
             var suit=kit.BorrowSuit(companion,out companionBones);
             companionPose=new Stalker{kind=2,rig=new Puppet{root=companion},mode=Drive.Patrol,
-                doubleSkin=new DoubleSkin{bone=companionBones,interior=Array.Empty<PeelBand>(),
-                    suit=new PeelBand(suit,suit.sharedMesh,true,Mathf.Max(1,suit.sharedMesh.bounds.max.y))}};
+                doubleSkin=new DoubleSkin{bone=companionBones,interior=Array.Empty<PeelBand>()}};
+            suit.updateWhenOffscreen=false;
+            companionPose.display=new Renderer[]{suit};
             companionBoots=Channel("Companion / boots",17);
             var anchor=NodeAt(companion,"Second torch",P(.20f,1.37f,.29f));
             var hd=anchor.gameObject.AddHDLight(LightType.Spot);
@@ -7731,16 +7951,19 @@ public sealed partial class HdrpWalk {
             companionLamp.color=RGB(.94f,.964f,1);hd.EnableShadows(false);
             peerAt=peerGoal;
         }
+        if(!companion.gameObject.activeSelf){companion.gameObject.SetActive(true);peerAt=peerGoal;}
         var prev=peerAt;
-        peerAt=(peerGoal-prev).sqrMagnitude>25?peerGoal:Vector3.Lerp(prev,peerGoal,1-Mathf.Exp(-19*dt));
+        peerAt=playerLine.Read(.058f+Mathf.Min(.064f,LanPair.Jitter*.0015f),out var heading,out var pace);
         float travel=Vector3.Distance(prev,peerAt);
-        peerPace=Mathf.Lerp(peerPace,Mathf.Min(4.2f,travel/Mathf.Max(.001f,dt)),1-Mathf.Exp(-12*dt));
-        companion.localPosition=peerAt;
-        companion.localRotation=Quaternion.Slerp(companion.localRotation,Quaternion.Euler(0,peerYaw,0),1-Mathf.Exp(-21*dt));
-        UpdateDisguise(companionPose,dt,peerPace);
-        if(peerCrouch){companion.localScale=P(1,.71f,1);companionBones[1].localRotation*=Quaternion.Euler(12,0,0);}
-        companionLamp.enabled=peerTorch;
-        companionLamp.transform.localRotation=Quaternion.Euler(peerPitch,0,0);
+        peerPace=Mathf.Lerp(peerPace,Mathf.Min(4.2f,pace),1-Mathf.Exp(-16*dt));
+        companion.SetLocalPositionAndRotation(peerAt,Quaternion.Euler(0,heading,0));
+        float step=AnimationStep(companionPose,dt,(peerAt-(transform.position-Yard)).sqrMagnitude);
+        if(step>0){
+            UpdateDisguise(companionPose,step,peerPace);
+            if(peerCrouch){companion.localScale=P(1,.71f,1);companionBones[1].localRotation*=Quaternion.Euler(12,0,0);}
+        }
+        if(companionLamp.enabled!=peerTorch)companionLamp.enabled=peerTorch;
+        if(peerTorch)companionLamp.transform.localRotation=Quaternion.Euler(peerPitch,0,0);
         companionBoots.transform.position=Yard+peerAt+Vector3.up*.18f;
         if(travel<1)peerStride+=travel;
         if(peerStride>(peerPace>2.85f?.95f:.77f)){
@@ -7750,97 +7973,125 @@ public sealed partial class HdrpWalk {
         }
     }
     bool PeerTarget(Stalker a,Vector3 self){
-        if(!LanPair.Owner||!seenPeer||Refuge(peerGoal))return false;
+        if(!LanPair.Owner||!seenPeer||Time.unscaledTime-peerReceivedAt>1.2f||Refuge(peerGoal))return false;
         float ds=(peerGoal-a.here).sqrMagnitude;
         return ds<23*23&&Sight(a.here,peerGoal)&&(Sheltered||!Sight(a.here,self)||ds<(self-a.here).sqrMagnitude);
     }
     bool InPeerBeam(Stalker a){
-        if(!seenPeer||!LanPair.Owner||!peerTorch||a.kind!=0)return false;
+        if(!seenPeer||!LanPair.Owner||!peerTorch||a.kind!=0||Time.unscaledTime-peerReceivedAt>1.2f)return false;
         var d=a.here-peerGoal;
         return d.sqrMagnitude<14*14&&Vector3.Dot(Quaternion.Euler(peerPitch,peerYaw,0)*Vector3.forward,d.normalized)>.946f&&Sight(a.here,peerGoal);
     }
     void PairSendWorld(){
-        var w=LanPair.Begin(LanPair.World);
-        w.Write(shift.openMask);w.Write(shift.takenMask);w.Write(shift.route);
-        w.Write((byte)shift.stage);w.Write(shift.timer);w.Write(shift.branch);w.Write(serviceOff);
-        w.Write(lift08);w.Write(doorLift);w.Write(reverseTrip);w.Write((byte)(previousBank<0?6:previousBank%10));
+        bool floor=fullWorld||FloorChanged();
         int mask=0;
         for(int i=0;i<rowLights.Count&&i<31;i++)if(rowLights[i].enabled)mask|=1<<i;
-        w.Write(mask);
-        w.Write((byte)shift.floor.Count);
-        foreach(var f in shift.floor){w.Write((byte)f.kind);Vec(w,f.pos);}
-        WriteTrail(w);
-        foreach(var a in beasts){
-            bool on=a.rig.root.gameObject.activeSelf;
-            w.Write(on);if(!on)continue;
-            Vec(w,a.here);w.Write(a.rig.root.localEulerAngles.y);
-            w.Write((byte)a.mode);w.Write(a.chasingPeer);w.Write(a.fadeLeft>0);
+        bool switches=fullWorld||mask!=sentRows||cacheOpen!=shift.openMask||cacheTaken!=shift.takenMask||
+            cacheRoute!=shift.route||cacheStage!=shift.stage||cacheBank!=previousBank||cacheOff!=serviceOff||
+            cacheBranch!=shift.branch||cacheReverse!=reverseTrip||cacheLift!=lift08||cacheDoor!=doorLift;
+        if(!floor&&!switches&&!sendTrail&&shift.stage<2)return;
+        var w=LanPair.Begin(LanPair.World);
+        w.Write((byte)((switches?1:0)|(floor?2:0)));w.Write(shift.timer);
+        if(switches){
+            w.Write(cacheOpen=shift.openMask);w.Write(cacheTaken=shift.takenMask);w.Write(cacheRoute=shift.route);
+            w.Write((byte)(cacheStage=shift.stage));w.Write(cacheBranch=shift.branch);w.Write(cacheOff=serviceOff);
+            w.Write(cacheLift=lift08);w.Write(cacheDoor=doorLift);w.Write(cacheReverse=reverseTrip);
+            cacheBank=previousBank;w.Write((byte)(previousBank<0?6:previousBank%10));w.Write(sentRows=mask);
         }
-        LanPair.Commit();
+        if(floor){
+            floorSent=shift.floor.Count;w.Write((byte)floorSent);
+            for(int i=0;i<floorSent;i++){
+                var f=shift.floor[i];w.Write((byte)(kindWas[i]=f.kind));Vec(w,floorWas[i]=f.pos);
+            }
+        }
+        WriteTrail(w);LanPair.Commit();fullWorld=false;
+    }
+    int sentRows;
+    readonly Transform[] rehome=new Transform[24];
+    readonly int[] floorKinds=new int[24];
+    readonly Vector3[] floorPoints=new Vector3[24];
+    void ReadDrops(System.IO.BinaryReader b){
+        int count=b.ReadByte();RequirePair(count<=24);
+        for(int i=0;i<count;i++){
+            int kind=b.ReadByte();RequirePair(kind<6);var pos=Place(b);RequirePair(InsideDock(pos));
+            floorKinds[i]=kind;floorPoints[i]=pos;rehome[i]=null;
+            for(int j=0;j<loose.Count&&j<shift.floor.Count;j++){
+                var f=shift.floor[j];
+                if(loose[j]&&f.kind==kind&&f.pos==pos){rehome[i]=loose[j];loose[j]=null;break;}
+            }
+        }
+        foreach(var obj in loose)if(obj){obj.gameObject.SetActive(false);Destroy(obj.gameObject);}
+        loose.Clear();
+        while(shift.floor.Count>count)shift.floor.RemoveAt(shift.floor.Count-1);
+        for(int i=0;i<count;i++){
+            if(shift.floor.Count==i)shift.floor.Add(new Fallen());
+            var f=shift.floor[i];f.kind=floorKinds[i];f.pos=floorPoints[i];
+            loose.Add(rehome[i]?rehome[i]:FloorItem(f.kind,f.pos));rehome[i]=null;
+        }
     }
     void PairWorld(System.IO.BinaryReader b){
         RequirePair(PairFollower);
-        int open=b.ReadInt32(),taken=b.ReadInt32(),route=b.ReadInt32();
-        bool changed=!gotWorld||taken!=shift.takenMask;
-        shift.openMask=open;shift.takenMask=taken;shift.route|=route&31;
-        int stage=b.ReadByte();RequirePair(stage<=3);
-        shift.stage=stage;shift.timer=Scalar(b,-1,500);shift.branch=b.ReadBoolean();serviceOff=b.ReadBoolean();
-        float lift=Scalar(b,0,3.3f),door=Scalar(b,0,3.3f);
-        bool moved=!gotWorld||lift!=lift08||door!=doorLift;
-        lift08=lift;doorLift=door;
-        if(moved||gateStatus!=Has(Feed)){GatePose();gateStatus=Has(Feed);}
-        reverseTrip=b.ReadBoolean();int bank=b.ReadByte();RequirePair(bank<=6);
-        blackout=stage>=2?Mathf.Max(.01f,shift.timer):0;
-        Distribute(bank,!gotWorld);int mask=b.ReadInt32();
-        if(doorRowMask!=mask||!gotWorld){
-            doorRowMask=mask;
-            for(int i=0;i<rowLights.Count&&i<31;i++){
-                bool on=(mask&(1<<i))!=0;
-                rowLights[i].enabled=on;
-                foreach(var r in rowGlass)if(r&&Mathf.Abs(r.bounds.center.x-rowLights[i].transform.position.x)<3)r.enabled=on;
+        int flags=b.ReadByte();RequirePair(flags<=3&&(gotWorld||flags==3));
+        shift.timer=Scalar(b,-1,500);
+        if((flags&1)!=0){
+            int open=b.ReadInt32(),taken=b.ReadInt32(),route=b.ReadInt32();
+            int changed=gotWorld?shift.takenMask^taken:-1;
+            shift.openMask=open;shift.takenMask=taken;shift.route|=route&31;
+            if(changed!=0)for(int i=0;i<crates.Count;i++){
+                var c=crates[i];
+                for(int j=0;j<c.kinds.Length;j++){
+                    int bit=1<<(3*i+j);
+                    if((changed&bit)!=0)c.stacks[j].gameObject.SetActive((taken&bit)==0);
+                }
+            }
+            int stage=b.ReadByte();RequirePair(stage<=3);
+            shift.stage=stage;shift.branch=b.ReadBoolean();serviceOff=b.ReadBoolean();
+            float lift=Scalar(b,0,3.3f),door=Scalar(b,0,3.3f);
+            bool moved=!gotWorld||lift!=lift08||door!=doorLift;
+            lift08=lift;doorLift=door;
+            if(moved||gateStatus!=Has(Feed)){GatePose();gateStatus=Has(Feed);}
+            reverseTrip=b.ReadBoolean();int bank=b.ReadByte();RequirePair(bank<=6);
+            Distribute(bank,!gotWorld);int mask=b.ReadInt32();
+            if(doorRowMask!=mask||!gotWorld){
+                doorRowMask=mask;
+                for(int i=0;i<rowLights.Count&&i<31;i++){
+                    bool on=(mask&(1<<i))!=0;
+                    rowLights[i].enabled=on;
+                    foreach(var r in rowGlass)if(r&&Mathf.Abs(r.bounds.center.x-rowLights[i].transform.position.x)<3)r.enabled=on;
+                }
             }
         }
-        int count=b.ReadByte();RequirePair(count<=24);
-        while(shift.floor.Count>count){changed=true;shift.floor.RemoveAt(shift.floor.Count-1);}
-        for(int i=0;i<count;i++){
-            int kind=b.ReadByte();RequirePair(kind<6);var pos=Place(b);RequirePair(InsideDock(pos));
-            if(i>=shift.floor.Count)shift.floor.Add(new Fallen{kind=-1});
-            var f=shift.floor[i];if(f.kind!=kind||f.pos!=pos)changed=true;
-            f.kind=kind;f.pos=pos;
-        }
-        if(changed)ApplySupply();
-        ReadTrail(b);
-        foreach(var a in beasts){
-            bool live=b.ReadBoolean();
-            if(!live){if(a.rig.root.gameObject.activeSelf){a.rig.root.gameObject.SetActive(false);a.throat.Stop();}continue;}
-            var target=Place(b);float angle=Scalar(b,-1,361);int mode=b.ReadByte();RequirePair(mode<=(int)Drive.Ambush);
-            if(!a.rig.root.gameObject.activeSelf)ArriveActor(Array.IndexOf(beasts,a),target);
-            a.next=target;a.wireYaw=angle;a.mode=(Drive)mode;a.chasingPeer=b.ReadBoolean();a.fadeLeft=b.ReadBoolean()?.5f:0;
-        }
-        gotWorld=true;
+        blackout=shift.stage>=2?Mathf.Max(.01f,shift.timer):0;
+        if((flags&2)!=0)ReadDrops(b);
+        ReadTrail(b);gotWorld=true;
     }
     bool gateStatus,gotPeerFrame,previousReceipt;
     void PairActor(Stalker a,float dt){
         if(!a.rig.root.gameObject.activeSelf)return;
-        var d=a.next-a.here;
-        float velocity=Mathf.Min(4.2f,d.magnitude*12f);
-        a.here=d.sqrMagnitude>16?a.next:Vector3.Lerp(a.here,a.next,1-Mathf.Exp(-15*dt));
+        if(!a.wire.HasData)return;
+        float lag=.078f+Mathf.Min(.07f,LanPair.Jitter*.0015f);
+        a.here=a.wire.Read(lag,out float heading,out float measured);
+        a.travelRate=Mathf.Lerp(a.travelRate,Mathf.Min(4.2f,measured),1-Mathf.Exp(-19*dt));
+        float velocity=a.travelRate;
         var view=a.rig.root;
-        view.localPosition=a.here;view.localRotation=Quaternion.Slerp(view.localRotation,Quaternion.Euler(0,a.wireYaw,0),1-Mathf.Exp(-20*dt));
+        view.SetLocalPositionAndRotation(a.here,Quaternion.Euler(0,heading,0));
         a.throat.transform.position=view.position+Vector3.up*(a.kind==1?.7f:1.55f);
         a.contact-=dt;a.step-=dt;a.beat-=dt;
         if(a.kind==0)SmileLight(a,a.fadeLeft>0?.21f:1);
         else{
             if(a.kind==1)RangeTick(a,(view.position-transform.position).sqrMagnitude);
             if(a.kind==2){UpdateDisguise(a,dt,velocity);Lure(a,(view.position-transform.position).magnitude);}
-            a.rig.motion?.Tick(dt,velocity);ThreatPose(a,dt,(view.position-transform.position).magnitude);
+            var rel=transform.position-Yard-a.here;
+            float poseStep=AnimationStep(a,dt,rel.sqrMagnitude);
+            if(poseStep>0)StridePose(a,poseStep,velocity,rel);
             if(a.step<=0&&velocity>.35f&&a.mode!=Drive.Stalk){
                 a.step=Mathf.Clamp(1.02f/velocity,.22f,.73f);
                 if(!muted)a.throat.PlayOneShot(soles[bootNoise.Next(6)],gait*.49f);
             }
             if(a.beat<=0&&a.mode==Drive.Chase){Growl(a);a.beat=4.3f;}
         }
-        ResolveContact(a);
+        if(Time.unscaledTime-lastActorAt<.4f&&(a.next-(transform.position-Yard)).sqrMagnitude<9)
+            ResolveContact(a);
     }
     // type 0: open; 1: take slot; 2: take floor entry; 3: drop;
     // 4: panel; 5: latch. Only one client transaction can be outstanding.
@@ -7848,8 +8099,8 @@ public sealed partial class HdrpWalk {
         if(!PairFollower)return false;
         if(awaitLoot||!gotWorld)return true;
         if((op==1||op==2)&&CountPack()>=8){Toast(L("挎包已满","Bag full"));return true;}
-        var w=LanPair.Begin(LanPair.Request);w.Write(++lootSeq);w.Write((byte)op);w.Write(item);w.Write(kind);Vec(w,at);
-        LanPair.Commit();awaitLoot=true;lootOp=op;lootKind=kind;return true;
+        ++lootSeq;awaitLoot=true;lootOp=op;lootKind=kind;requestAt=at;requestIndex=item;
+        SendPose(true);RepeatRequest();return true;
     }
     bool PairResolve(int op,int item,int kind,Vector3 pt){
         if(!seenPeer||!InsideDock(peerGoal)||kind<0||kind>=6)return false;
@@ -7887,13 +8138,16 @@ public sealed partial class HdrpWalk {
     }
     internal void PairReceive(byte kind,System.IO.BinaryReader b){
         if(kind==LanPair.Pose){
-            peerGoal=Place(b);peerYaw=Scalar(b,-1,361);peerPitch=Scalar(b,-100,100);
-            peerTorch=b.ReadBoolean();peerCrouch=b.ReadBoolean();remoteSpace=b.ReadByte();RequirePair(remoteSpace<=8);
+            float stamp=Scalar(b,0,100000000f);peerGoal=Place(b);peerYaw=Scalar(b,-1,361);peerPitch=Scalar(b,-100,100);
+            peerTorch=b.ReadBoolean();peerCrouch=b.ReadBoolean();
+            playerLine.Push(stamp,peerGoal,peerYaw);seenPeer=true;peerReceivedAt=Time.unscaledTime;
+        }else if(kind==LanPair.Actors)ReadActors(b);
+        else if(kind==LanPair.Pack){
+            remoteSpace=b.ReadByte();RequirePair(remoteSpace<=8);
             int report=b.ReadByte();int total=0;
             for(int k=0;k<peerBag.Length;k++){peerBag[k]=b.ReadByte();total+=peerBag[k];}
             peerWear=b.ReadByte();RequirePair(total+remoteSpace==8&&peerWear<8&&(peerWear==0||peerBag[4]>0));
             if(LanPair.Owner)shift.route|=report&(CampNote|LogTape|GateCleared);
-            seenPeer=true;
         }else if(kind==LanPair.Tin){
             var pt=Place(b);
             if(seenPeer&&(peerGoal-pt).sqrMagnitude<9)CanOpen(Yard+pt);

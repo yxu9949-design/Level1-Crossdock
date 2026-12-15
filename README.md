@@ -2,9 +2,11 @@
 
 Unity HDRP 原工程与发行入口。第三方素材仍受原许可约束，来源和署名见游戏内附说明。
 
-## 双人求生测试 · v0.2.4-coop.1
+## 双人求生测试 · v0.2.4-coop.2
 
-[下载双人测试版 ZIP](https://github.com/yxu9949-design/Level1-Crossdock/releases/download/v0.2.4-coop.1/Crossdock-v0.2.4-coop.1-Win64.zip) · [给队友的联机指南](COOP-TEST.md) · [预发布页与校验文件](https://github.com/yxu9949-design/Level1-Crossdock/releases/tag/v0.2.4-coop.1)
+[下载双人测试版 ZIP](https://github.com/yxu9949-design/Level1-Crossdock/releases/download/v0.2.4-coop.2/Crossdock-v0.2.4-coop.2-Win64.zip) · [给队友的联机指南](COOP-TEST.md) · [预发布页与校验文件](https://github.com/yxu9949-design/Level1-Crossdock/releases/tag/v0.2.4-coop.2)
+
+本版优化 Level 1 的队友和怪物同步，增加 F1 帧时间和网络统计。短暂断网时，保持两边游戏运行，最多保留 5 分钟，按 R 可立即重试。主动离开或关闭游戏不能续接。
 
 两人都用这一版，分别完整解压到新文件夹，启动 **Windows-HDRP/Level0.exe**。先在同一局域网或 Radmin VPN 会合，再选 **多人模式**。Level 0 彼此隔离，进入 Level 1 后共享物资和标记。此包独立于正式版，**不要用下方正式版更新器安装测试版**。
 
